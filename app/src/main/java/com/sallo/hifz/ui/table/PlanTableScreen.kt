@@ -282,14 +282,14 @@ fun PlanTableScreen(
                     vm.repeat(edited, option, way)
                     openRow = null
                 },
-                advancesFor = { edited ->
+                movesFor = { edited ->
                     state.plan?.let { plan ->
                         val rows = state.rows.map { it.session }.toMutableList().apply { set(row.index, edited) }
-                        Repeats.advanceOptions(plan, rows, row.index, LocalDate.now())
+                        Repeats.moveOptions(plan, rows, row.index, LocalDate.now())
                     }.orEmpty()
                 },
-                onAdvance = { edited, option ->
-                    vm.advance(edited, option)
+                onMove = { edited, option, way ->
+                    vm.move(edited, option, way)
                     openRow = null
                 },
                 removesFor = { edited ->

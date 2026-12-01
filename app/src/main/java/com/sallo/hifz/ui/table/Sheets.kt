@@ -10,7 +10,8 @@ import androidx.compose.foundation.lazy.grid.items
 import com.sallo.hifz.quran.Quran
 import com.sallo.hifz.quran.RangeParser
 import com.sallo.hifz.quran.Ranges
-import com.sallo.hifz.data.AdvanceOptions
+import com.sallo.hifz.data.MoveOptions
+import com.sallo.hifz.data.MoveWay
 import com.sallo.hifz.data.RemoveOptions
 import com.sallo.hifz.data.RepeatOptions
 import com.sallo.hifz.data.RepeatWay
@@ -100,8 +101,9 @@ fun RowSheet(
     extraSession: Boolean = false,
     onRepeat: (SessionEntity, RepeatOptions, RepeatWay) -> Unit = { _, _, _ -> },
     /** «تقديم» of the row as the sheet has it: its lesson or review brought to today, when it is the next one. */
-    advancesFor: (SessionEntity) -> List<AdvanceOptions> = { emptyList() },
-    onAdvance: (SessionEntity, AdvanceOptions) -> Unit = { _, _ -> },
+    /** «قدّم» and «أخّر» for each lesson and review of the row as the sheet has it. */
+    movesFor: (SessionEntity) -> List<MoveOptions> = { emptyList() },
+    onMove: (SessionEntity, MoveOptions, MoveWay) -> Unit = { _, _, _ -> },
     /** «احذف من اليوم» for today's session as the sheet has it. */
     removesFor: (SessionEntity) -> List<RemoveOptions> = { emptyList() },
     onRemove: (SessionEntity, RemoveOptions) -> Unit = { _, _ -> },
@@ -149,8 +151,8 @@ fun RowSheet(
     }
     // Only the texts change what can be repeated: the row's ticks and counts are its own.
     val repeats = remember(texts) { repeatsFor(result()) }
-    val advances = remember(texts) { advancesFor(result()) }
-    var advancing by remember { mutableStateOf(false) }
+    val moves = remember(texts) { movesFor(result()) }
+    var moving by remember { mutableStateOf<MoveOptions?>(null) }
     val removes = remember(texts) { removesFor(result()) }
     var removing by remember { mutableStateOf(false) }
 
@@ -187,6 +189,8 @@ fun RowSheet(
                     },
                     typing = item.item in typing,
                     onChoose = { choosing = item.item },
+                    onEarlier = moves.firstOrNull { it.item == item.item && it.earlier }?.let { o -> { moving = o } },
+                    onLater = moves.firstOrNull { it.item == item.item && !it.earlier }?.let { o -> { moving = o } },
                     counts = if (item.item == Item.PREP) null else counts.getValue(item.item),
                     onCounts = { counts = counts + (item.item to it) },
                 )
@@ -227,18 +231,6 @@ fun RowSheet(
                 // Why one that needs it, or the only one there is, cannot be repeated.
                 val cannot = hard.filter { !it.possible } + if (possible.isEmpty()) repeats.take(1) else emptyList()
                 cannot.filterNot { it.repeated }.distinct().forEach { Hint("إعادة ${it.noun}: ${it.blocked}") }
-            }
-            if (advances.isNotEmpty()) {
-                val open = advances.filter { it.blocked == null }
-                if (open.isEmpty()) {
-                    advances.first().let { Hint("تقديم ${it.noun}: ${it.blocked}") }
-                } else {
-                    val label = when {
-                        open.size == 1 -> open[0].noun
-                        else -> "الدرس أو المراجعة"
-                    }
-                    OutlinedButton(onClick = { advancing = true }, modifier = Modifier.fillMaxWidth()) { Text("قدّم $label لليوم") }
-                }
             }
             if (removes.isNotEmpty()) {
                 TextButton(onClick = { removing = true }, modifier = Modifier.fillMaxWidth()) {
@@ -285,13 +277,13 @@ fun RowSheet(
             },
         )
     }
-    if (advancing) {
-        AdvanceDialog(
-            options = advances.filter { it.blocked == null },
-            onDismiss = { advancing = false },
-            onPick = { option ->
-                advancing = false
-                onAdvance(result(), option)
+    moving?.let { option ->
+        MoveDialog(
+            option = option,
+            onDismiss = { moving = null },
+            onPick = { way ->
+                moving = null
+                onMove(result(), option, way)
             },
         )
     }
@@ -340,6 +332,9 @@ private fun ItemEditor(
     /** Written by hand instead of picked. */
     typing: Boolean,
     onChoose: () -> Unit,
+    /** «قدّم» and «أخّر», or null where the item cannot move (preparation, or no dates). */
+    onEarlier: (() -> Unit)? = null,
+    onLater: (() -> Unit)? = null,
     /** Mistakes and alerts («عدد الأخطاء»); null for preparation, which is not recited. */
     counts: Pair<Int?, Int?>?,
     onCounts: (Pair<Int?, Int?>) -> Unit,
@@ -382,6 +377,12 @@ private fun ItemEditor(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 CountStepper("أخطاء", counts.first, Modifier.weight(1f)) { onCounts(it to counts.second) }
                 CountStepper("تنبيهات", counts.second, Modifier.weight(1f)) { onCounts(counts.first to it) }
+            }
+        }
+        if (onEarlier != null || onLater != null) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                onEarlier?.let { OutlinedButton(onClick = it, modifier = Modifier.weight(1f)) { Text("قدّم") } }
+                onLater?.let { OutlinedButton(onClick = it, modifier = Modifier.weight(1f)) { Text("أخّر") } }
             }
         }
     }
@@ -531,39 +532,63 @@ private fun RemoveDialog(options: List<RemoveOptions>, onDismiss: () -> Unit, on
     )
 }
 
-/** «قدّم لليوم»: the next lesson or review comes to today, and the ones after it move one session earlier. */
+/**
+ * «قدّم» or «أخّر» a lesson or review: to the day just before or after, or by the plan, which then moves
+ * a session with it.
+ */
 @Composable
-private fun AdvanceDialog(options: List<AdvanceOptions>, onDismiss: () -> Unit, onPick: (AdvanceOptions) -> Unit) {
-    var item by remember { mutableStateOf(options.firstOrNull()?.item) }
-    val o = options.firstOrNull { it.item == item } ?: options.firstOrNull() ?: return
+private fun MoveDialog(option: MoveOptions, onDismiss: () -> Unit, onPick: (MoveWay) -> Unit) {
+    val o = option
+    var way by remember { mutableStateOf(if (o.dayBlocked == null) MoveWay.DAY else MoveWay.PLAN) }
+    val verb = when {
+        o.earlier && o.feminine -> "قدّمها"
+        o.earlier -> "قدّمه"
+        o.feminine -> "أخّرها"
+        else -> "أخّره"
+    }
+    val each = when {
+        o.item == Item.NEW -> "درس"
+        o.main -> "مراجعة"
+        else -> o.noun.removePrefix("ال").replace(" ال", " ")
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("قدّم ${o.noun} لليوم") },
+        title = { Text("${if (o.earlier) "قدّم" else "أخّر"} ${o.noun}") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (options.size > 1) {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        options.forEach { c ->
-                            FilterChip(selected = c.item == o.item, onClick = { item = c.item }, label = { Text(c.item.label) })
-                        }
-                    }
-                }
-                val finish = if (o.finishBefore != null && o.finishAfter != null && o.finishBefore != o.finishAfter) {
-                    " الختم يصير ${DateText.long(o.finishAfter)} بدل ${DateText.long(o.finishBefore)}."
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (o.dayBlocked == null) {
+                    OptionRow(
+                        "${if (o.earlier) "لليوم اللي قبله" else "لليوم اللي بعده"}، ${DateText.withWeekday(o.day)}",
+                        "بس ${o.noun} ${if (o.feminine) "تنتقل" else "ينتقل"}، وباقي الخطة على حالها.",
+                        way == MoveWay.DAY,
+                    ) { way = MoveWay.DAY }
                 } else {
-                    ""
+                    Hint(o.dayBlocked)
                 }
-                Text(
-                    when {
-                        o.item == Item.NEW -> "تحفظه اليوم، وكل درس بعده ياخذ مكان اللي قبله.$finish"
-                        o.main -> "تراجعها اليوم، وكل مراجعة بعدها تاخذ مكان اللي قبلها.$finish"
-                        else -> "تراجعها اليوم، وكل مراجعة كبرى بعدها تاخذ مكان اللي قبلها، والحفظ ما يتغيّر."
-                    },
-                )
-                Hint(if (o.joins) "تنضاف لجلسة اليوم." else "تصير جلسة اليوم.")
+                if (o.planBlocked == null && o.planDay != null) {
+                    val finish = if (o.finishBefore != null && o.finishAfter != null && o.finishBefore != o.finishAfter) {
+                        " الختم يصير ${DateText.long(o.finishAfter)} بدل ${DateText.long(o.finishBefore)}."
+                    } else {
+                        ""
+                    }
+                    OptionRow(
+                        "حسب الخطة، ${DateText.withWeekday(o.planDay)}",
+                        if (o.earlier) {
+                            "وكل $each بعده ياخذ مكان اللي قبله، فالخطة تتقدّم جلسة.$finish"
+                        } else {
+                            "${if (o.feminine) "تاخذ" else "ياخذ"} مكان اللي بعده، وكل $each بعده يتأخر جلسة.$finish"
+                        },
+                        way == MoveWay.PLAN,
+                    ) { way = MoveWay.PLAN }
+                } else {
+                    Hint("حسب الخطة: ${o.planBlocked}")
+                }
             }
         },
-        confirmButton = { TextButton(onClick = { onPick(o) }) { Text(if (o.feminine) "قدّمها" else "قدّمه") } },
+        confirmButton = {
+            val possible = if (way == MoveWay.DAY) o.dayBlocked == null else o.planBlocked == null && o.planDay != null
+            TextButton(onClick = { onPick(way) }, enabled = possible) { Text(verb) }
+        },
         dismissButton = { TextButton(onClick = onDismiss) { Text("إلغاء") } },
     )
 }

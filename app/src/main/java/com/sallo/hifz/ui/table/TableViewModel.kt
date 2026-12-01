@@ -1,6 +1,7 @@
 package com.sallo.hifz.ui.table
 
-import com.sallo.hifz.data.AdvanceOptions
+import com.sallo.hifz.data.MoveOptions
+import com.sallo.hifz.data.MoveWay
 import com.sallo.hifz.data.RemoveOptions
 import com.sallo.hifz.data.RepeatOptions
 import com.sallo.hifz.data.RepeatWay
@@ -200,14 +201,19 @@ class TableViewModel(private val app: HifzApp, planId: Long) : ViewModel() {
         }
     }
 
-    /** «تقديم»: saves [edited] (the next session) and brings the item of [option] to today. */
-    fun advance(edited: SessionEntity, option: AdvanceOptions) {
+    /** «قدّم» or «أخّر»: saves [edited] and moves the item of [option] by [way]. */
+    fun move(edited: SessionEntity, option: MoveOptions, way: MoveWay) {
         val plan = state.value.plan ?: return
         viewModelScope.launch {
-            val before = repo.advance(plan, edited, option.item, LocalDate.now()) ?: return@launch
-            val message = when {
-                option.item == Item.NEW -> "صار الدرس الجاي اليوم، والدروس بعده تقدّمت جلسة"
-                else -> "صارت ${option.noun} الجاية اليوم، واللي بعدها تقدّمت جلسة"
+            val before = repo.move(plan, edited, option.item, option.earlier, way, LocalDate.now()) ?: return@launch
+            val became = if (option.feminine) "صارت" else "صار"
+            val message = when (way) {
+                MoveWay.DAY -> "$became ${option.noun} ${DateText.withWeekday(option.day)}"
+                MoveWay.PLAN -> if (option.earlier) {
+                    "$became ${option.noun} ${DateText.withWeekday(option.day)}، والخطة تقدّمت جلسة"
+                } else {
+                    "تأخّرت الخطة جلسة من ${option.noun}"
+                }
             }
             _undo.emit(Undoable(message, plan.id, before))
         }

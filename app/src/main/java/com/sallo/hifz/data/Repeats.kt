@@ -56,21 +56,33 @@ internal fun itemNoun(item: Item, main: Boolean): String = when {
     else -> item.label
 }
 
-/**
- * What «تقديم» can do for one item of the next session: bring it to today. The ones after it each
- * take the place of the one before, so a lesson brought forward ends the plan a session earlier.
- */
-class AdvanceOptions(
+/** How «قدّم» and «أخّر» move a lesson or review. */
+enum class MoveWay {
+    /** To the day just before or after; nothing else moves. */
+    DAY,
+
+    /**
+     * By the plan: the plan moves a session with it. «أخّر» takes it to its next session and every later
+     * one a session later; «قدّم» takes it to the day before and every later one a session earlier.
+     */
+    PLAN,
+}
+
+/** What «قدّم» ([earlier]) or «أخّر» can do for one lesson or review of a session. */
+class MoveOptions(
     val item: Item,
     /** The plan's main item, whose sessions set the plan's length. */
     val main: Boolean,
-    /** Today already has a session without this item, and it joins it. */
-    val joins: Boolean,
-    /** The main item: the plan's last session now, and after the sessions move one earlier. */
+    val earlier: Boolean,
+    /** [MoveWay.DAY]: the day just before or after, and why it cannot go there (or null). */
+    val day: LocalDate,
+    val dayBlocked: String?,
+    /** [MoveWay.PLAN]: where it goes, and why the plan cannot move (or null). */
+    val planDay: LocalDate?,
+    val planBlocked: String?,
+    /** The main item by the plan: the plan's last session now, and after it moves. */
     val finishBefore: LocalDate?,
     val finishAfter: LocalDate?,
-    /** Why it cannot be brought forward, or null when it can. */
-    val blocked: String?,
 ) {
     val noun: String get() = itemNoun(item, main)
     val feminine: Boolean get() = item != Item.NEW
@@ -122,15 +134,29 @@ object Repeats {
         return out.mapIndexed { j, r -> r.copy(idx = c.row.idx + 1 + j) }
     }
 
-    /**
-     * «تقديم»: the items of row [at] that can come to today, when it is their next session. A minor
-     * review goes with its lesson when the reviews keep the lessons' days, and is not brought on its own:
-     * it is the lessons before its day.
-     */
-    fun advanceOptions(plan: PlanEntity, rows: List<SessionEntity>, at: Int, today: LocalDate): List<AdvanceOptions> {
+    /** «قدّم» and «أخّر» for each lesson or review of row [at] (with dates), earlier first. */
+    fun moveOptions(plan: PlanEntity, rows: List<SessionEntity>, at: Int, today: LocalDate): List<MoveOptions> {
         val row = rows.getOrNull(at) ?: return emptyList()
         val c = Repeat(plan, rows, at, today)
-        return listOf(Item.NEW, Item.MAJOR).filter { c.recites(it, row) }.mapNotNull { c.advanceOptions(it) }
+        if (!c.s.hasDates) return emptyList()
+        return listOf(Item.NEW, Item.MINOR, Item.MAJOR).filter { c.recites(it, row) }
+            .flatMap { listOf(c.moveOptions(it, earlier = true), c.moveOptions(it, earlier = false)) }
+    }
+
+    /** The whole table, renumbered, after [item] of row [at] moves by [way]; null when it cannot. */
+    fun move(plan: PlanEntity, rows: List<SessionEntity>, at: Int, item: Item, earlier: Boolean, way: MoveWay, today: LocalDate): List<SessionEntity>? {
+        val opts = moveOptions(plan, rows, at, today).firstOrNull { it.item == item && it.earlier == earlier } ?: return null
+        val c = Repeat(plan, rows, at, today)
+        val out = when (way) {
+            MoveWay.DAY -> if (opts.dayBlocked != null) return null else c.movedToDay(item, opts.day)
+            MoveWay.PLAN -> when {
+                opts.planBlocked != null -> return null
+                earlier -> c.advanced(item, opts.day)
+                else -> c.delayed(item)
+            }
+        }
+        val base = rows.first().idx
+        return out.mapIndexed { i, r -> r.copy(idx = base + i) }
     }
 
     /** «احذف من اليوم»: the items of row [at] that can be taken out of it, when it is today's session. */
@@ -150,13 +176,6 @@ object Repeats {
         val out = rows.toMutableList().apply { if (left == null) removeAt(at) else set(at, left) }
         val base = rows.first().idx
         return out.mapIndexed { i, r -> r.copy(idx = base + i) }
-    }
-
-    /** The whole table, renumbered, after [item] of row [at] comes to today; null when it cannot. */
-    fun advance(plan: PlanEntity, rows: List<SessionEntity>, at: Int, item: Item, today: LocalDate): List<SessionEntity>? {
-        val opts = advanceOptions(plan, rows, at, today).firstOrNull { it.item == item } ?: return null
-        if (opts.blocked != null) return null
-        return Repeat(plan, rows, at, today).advanced(item)
     }
 }
 
@@ -358,36 +377,95 @@ private class Repeat(val plan: PlanEntity, val rows: List<SessionEntity>, val at
     /** The rows from this one on that are sessions of [item]. */
     private fun slotsFromHere(item: Item): List<Int> = rows.indices.filter { it >= at && isSession(item, rows[it]) }
 
-    /** «تقديم» of [item], or null when this row is not its next session after today. */
-    fun advanceOptions(item: Item): AdvanceOptions? {
-        if (!s.hasDates || row.localDate <= today) return null
-        if (rows.indexOfFirst { it.localDate > today && isSession(item, it) } != at) return null
+    /** This row without [item] and its day for it; null when nothing would be left of the session. */
+    private fun SessionEntity.without(item: Item, withMinor: Boolean): SessionEntity? {
+        val left = withoutPart(item, withMinor).let { if (item == Item.MAJOR) it.copy(tracks = it.tracks and Tracks.MAJOR.inv()) else it }
+        val keeps = listOf(Item.NEW, Item.MINOR, Item.MAJOR).any { recites(it, left) } || left.hasProgress()
+        return left.takeIf { keeps }
+    }
+
+    /** Where the plan's sessions of [item] go on after its last one, or null when they just stop. */
+    private fun tailDay(item: Item, last: SessionEntity): LocalDate? = when {
+        item == main -> s.calendar.next(last.localDate)
+        item == Item.MAJOR && !last.majorText.isNullOrBlank() ->
+            if (separate) s.trackCalendar(s.majorSchedule).next(rows.last().localDate) else s.calendar.next(rows.last().localDate)
+        else -> null
+    }
+
+    /** «قدّم» ([earlier]) or «أخّر» for [item] of this row. */
+    fun moveOptions(item: Item, earlier: Boolean): MoveOptions {
         val isMain = item == main
+        val day = if (earlier) row.localDate.minusDays(1) else row.localDate.plusDays(1)
+        val dayBlocked = if (s.calendar.vacationOn(day) != null) "${if (earlier) "اليوم اللي قبله" else "اليوم اللي بعده"} إجازة" else null
         val slots = slotsFromHere(item)
-        val blocked = when {
-            s.calendar.vacationOn(today) != null -> "اليوم إجازة"
-            isMain && missedCount(plan, rows, today) > 0 ->
-                if (item == Item.NEW) "فاتتك دروس قبله، رحّلها أول" else "فاتتك مراجعات قبلها، رحّلها أول"
-            slots.any { progress(item, rows[it], carriesMinor(item)) } ->
-                if (item == Item.NEW) "سجّلت تقدّم في دروس بعده، فما أقدر أقدّمها" else "سجّلت تقدّم في مراجعات بعدها، فما أقدر أقدّمها"
+        val later = slots.drop(1)
+        val last = rows[slots.last()]
+        val planDay = if (earlier) day else later.firstOrNull()?.let { rows[it].localDate } ?: tailDay(item, last)
+        val planBlocked = when {
+            later.any { progress(item, rows[it], carriesMinor(item)) } ->
+                if (item == Item.NEW) "سجّلت تقدّم في دروس بعده، فما أقدر أحرّك الخطة" else "سجّلت تقدّم في مراجعات بعدها، فما أقدر أحرّك الخطة"
+            earlier -> dayBlocked
+            planDay == null -> "ما بعدها ${item.label} في الخطة"
             else -> null
         }
-        return AdvanceOptions(
+        val finishAfter = when {
+            !isMain -> null
+            earlier -> if (later.isEmpty()) day else rows[slots[slots.size - 2]].localDate
+            else -> tailDay(item, last)
+        }
+        return MoveOptions(
             item = item,
             main = isMain,
-            joins = rows.any { it.localDate == today && !recites(item, it) },
-            finishBefore = if (isMain) rows[slots.last()].localDate else null,
-            finishAfter = if (isMain) slots.getOrNull(slots.size - 2)?.let { rows[it].localDate } ?: today else null,
-            blocked = blocked,
+            earlier = earlier,
+            day = day,
+            dayBlocked = dayBlocked,
+            planDay = planDay,
+            planBlocked = planBlocked,
+            finishBefore = if (isMain) last.localDate else null,
+            finishAfter = finishAfter,
         )
     }
 
+    /** The whole table after only [item] of this row moves to [day]. */
+    fun movedToDay(item: Item, day: LocalDate): List<SessionEntity> {
+        val out = rows.toMutableList()
+        val left = row.without(item, withMinor = false)
+        if (left == null) out.removeAt(at) else out[at] = left
+        place(out, item, row, day, withMinor = false)
+        return out
+    }
+
     /**
-     * The whole table after [item] of this row comes to today: each later session of it takes the one
-     * after it, and the last one is left without it. A main item's last session then goes, unless
-     * something was recorded or written on it.
+     * «أخّر» by the plan: this row's [item] goes to its next session and every later one to the one after;
+     * the last goes past the plan's last day (a lesson) or drops off its end (a generated review).
      */
-    fun advanced(item: Item): List<SessionEntity> {
+    fun delayed(item: Item): List<SessionEntity> {
+        val withMinor = carriesMinor(item)
+        val slots = slotsFromHere(item)
+        val out = rows.toMutableList()
+        for (j in 1 until slots.size) out[slots[j]] = rows[slots[j]].withPart(item, rows[slots[j - 1]], fresh = false, withMinor)
+        val last = rows[slots.last()]
+        tailDay(item, last)?.let { day ->
+            val tracks = when {
+                item != main -> item.bit
+                !separate -> Tracks.ALL
+                plan.includeNew -> Tracks.NEW or Tracks.PREP
+                else -> Tracks.MAJOR
+            }
+            val tail = blank(tracks).withPart(item, last, fresh = false, withMinor).copy(date = day.toEpochDay())
+            out.add(positionFor(out, tail.date), tail)
+        }
+        val left = row.without(item, withMinor)
+        if (left == null) out.removeAt(at) else out[at] = left
+        return out
+    }
+
+    /**
+     * «قدّم» by the plan: this row's [item] goes to [day] and every later session of it takes the one
+     * after it; the last is left without it, and a main item's last session goes unless something was
+     * recorded or written on it.
+     */
+    fun advanced(item: Item, day: LocalDate): List<SessionEntity> {
         val withMinor = carriesMinor(item)
         val slots = slotsFromHere(item)
         val out = rows.toMutableList()
@@ -397,18 +475,21 @@ private class Repeat(val plan: PlanEntity, val rows: List<SessionEntity>, val at
         val last = slots.last()
         val emptied = rows[last].withoutPart(item, withMinor)
         if (item == main && !emptied.hasProgress() && emptied.majorText.isNullOrBlank()) out.removeAt(last) else out[last] = emptied
-        // Today: a session there without the item takes it, or it gets a session of its own.
-        val j = out.indexOfFirst { it.localDate == today && !recites(item, it) }
+        place(out, item, row, day, withMinor)
+        return out
+    }
+
+    /** [src]'s [item] onto [day]: a session there without it takes it, or it gets a session of its own. */
+    private fun place(out: MutableList<SessionEntity>, item: Item, src: SessionEntity, day: LocalDate, withMinor: Boolean) {
+        val j = out.indexOfFirst { it.localDate == day && !recites(item, it) }
         if (j >= 0) {
             val target = out[j]
             val minor = withMinor && !target.has(Item.MINOR)
-            out[j] = target.withPart(item, row, fresh = true, minor).copy(tracks = target.tracks or bits(item, minor))
+            out[j] = target.withPart(item, src, fresh = false, minor).copy(tracks = target.tracks or bits(item, minor))
         } else {
-            val brought = blank(bits(item, withMinor)).withPart(item, row, fresh = true, withMinor).copy(date = today.toEpochDay())
-            out.add(positionFor(out, brought.date), brought)
+            val moved = blank(bits(item, withMinor)).withPart(item, src, fresh = false, withMinor).copy(date = day.toEpochDay())
+            out.add(positionFor(out, moved.date), moved)
         }
-        val base = rows.first().idx
-        return out.mapIndexed { i, r -> r.copy(idx = base + i) }
     }
 
     /** A day free for an extra session: the day after the row (today at the earliest), before the item's next session. */

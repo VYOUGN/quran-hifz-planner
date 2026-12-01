@@ -163,15 +163,15 @@ class PlanRepository(private val db: AppDatabase, private val onChanged: () -> U
     }
 
     /**
-     * «تقديم»: [edited] (the next session as the sheet left it) is saved, and its [item] comes to today.
-     * Returns the rows as they were, for «تراجع», or null when it cannot.
+     * «قدّم» ([earlier]) or «أخّر»: [edited] (the session as the sheet left it) is saved, and its [item]
+     * moves by [way]. Returns the rows as they were, for «تراجع», or null when it cannot.
      */
-    suspend fun advance(plan: PlanEntity, edited: SessionEntity, item: Item, today: LocalDate): List<SessionEntity>? {
+    suspend fun move(plan: PlanEntity, edited: SessionEntity, item: Item, earlier: Boolean, way: MoveWay, today: LocalDate): List<SessionEntity>? {
         val before = dao.sessions(plan.id)
         val at = before.indexOfFirst { it.id == edited.id }
         if (at < 0) return null
         val rows = before.toMutableList().apply { set(at, edited) }
-        val after = Repeats.advance(plan, rows, at, item, today) ?: return null
+        val after = Repeats.move(plan, rows, at, item, earlier, way, today) ?: return null
         db.withTransaction { saveRows(plan.id, before, after) }
         onChanged()
         return before
