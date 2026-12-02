@@ -14,9 +14,12 @@ import com.sallo.hifz.data.MoveOptions
 import com.sallo.hifz.data.MoveWay
 import com.sallo.hifz.data.RemoveOptions
 import com.sallo.hifz.data.RepeatOptions
+import com.sallo.hifz.data.RepeatTarget
 import com.sallo.hifz.data.RepeatWay
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Surface
 import com.sallo.hifz.ui.components.OptionRow
+import com.sallo.hifz.ui.components.Pill
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.clickable
@@ -99,12 +102,12 @@ fun RowSheet(
     repeatsFor: (SessionEntity) -> List<RepeatOptions> = { emptyList() },
     /** A review studied again on a day of its own, while every track keeps the plan's days: postponing moves only it. */
     extraSession: Boolean = false,
-    onRepeat: (SessionEntity, RepeatOptions, RepeatWay) -> Unit = { _, _, _ -> },
-    /** «تقديم» of the row as the sheet has it: its lesson or review brought to today, when it is the next one. */
+    /** «إعادة» by a way, on the day picked for the ways that take one. */
+    onRepeat: (SessionEntity, RepeatOptions, RepeatWay, LocalDate?) -> Unit = { _, _, _, _ -> },
     /** «قدّم» and «أخّر» for each lesson and review of the row as the sheet has it. */
     movesFor: (SessionEntity) -> List<MoveOptions> = { emptyList() },
     onMove: (SessionEntity, MoveOptions, MoveWay) -> Unit = { _, _, _ -> },
-    /** «احذف من اليوم» for today's session as the sheet has it. */
+    /** «احذف» for each lesson and review of the row as the sheet has it. */
     removesFor: (SessionEntity) -> List<RemoveOptions> = { emptyList() },
     onRemove: (SessionEntity, RemoveOptions) -> Unit = { _, _ -> },
 ) {
@@ -154,7 +157,7 @@ fun RowSheet(
     val moves = remember(texts) { movesFor(result()) }
     var moving by remember { mutableStateOf<MoveOptions?>(null) }
     val removes = remember(texts) { removesFor(result()) }
-    var removing by remember { mutableStateOf(false) }
+    var removing by remember { mutableStateOf<RemoveOptions?>(null) }
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(
@@ -191,6 +194,7 @@ fun RowSheet(
                     onChoose = { choosing = item.item },
                     onEarlier = moves.firstOrNull { it.item == item.item && it.earlier }?.let { o -> { moving = o } },
                     onLater = moves.firstOrNull { it.item == item.item && !it.earlier }?.let { o -> { moving = o } },
+                    onRemove = removes.firstOrNull { it.item == item.item }?.let { o -> { removing = o } },
                     counts = if (item.item == Item.PREP) null else counts.getValue(item.item),
                     onCounts = { counts = counts + (item.item to it) },
                 )
@@ -227,15 +231,13 @@ fun RowSheet(
                         Text(repeatLabel(possible))
                     }
                 }
-                hard.filter { it.repeated }.forEach { Hint("${it.noun} ${if (it.feminine) "معادة" else "معاد"} في الجلسة الجاية.") }
+                hard.filter { it.repeated }.forEach { o ->
+                    val again = if (o.feminine) "معادة" else "معاد"
+                    Hint(o.repeatedOn?.let { "${o.noun} $again يوم ${DateText.withWeekday(it)}." } ?: "${o.noun} $again في الجلسة الجاية.")
+                }
                 // Why one that needs it, or the only one there is, cannot be repeated.
                 val cannot = hard.filter { !it.possible } + if (possible.isEmpty()) repeats.take(1) else emptyList()
                 cannot.filterNot { it.repeated }.distinct().forEach { Hint("إعادة ${it.noun}: ${it.blocked}") }
-            }
-            if (removes.isNotEmpty()) {
-                TextButton(onClick = { removing = true }, modifier = Modifier.fillMaxWidth()) {
-                    Text("احذف من اليوم", color = MaterialTheme.colorScheme.error)
-                }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (row.hasDate) {
@@ -267,12 +269,13 @@ fun RowSheet(
             },
         )
     }
-    if (removing) {
+    removing?.let { option ->
         RemoveDialog(
-            options = removes,
-            onDismiss = { removing = false },
-            onPick = { option ->
-                removing = false
+            option = option,
+            today = row.isToday,
+            onDismiss = { removing = null },
+            onConfirm = {
+                removing = null
                 onRemove(result(), option)
             },
         )
@@ -292,9 +295,9 @@ fun RowSheet(
             options = repeats.filter { it.possible },
             initial = item,
             onDismiss = { repeating = null },
-            onPick = { option, way ->
+            onPick = { option, way, day ->
                 repeating = null
-                onRepeat(result(), option, way)
+                onRepeat(result(), option, way, day)
             },
         )
     }
@@ -335,6 +338,8 @@ private fun ItemEditor(
     /** «قدّم» and «أخّر», or null where the item cannot move (preparation, or no dates). */
     onEarlier: (() -> Unit)? = null,
     onLater: (() -> Unit)? = null,
+    /** «احذف» from this session, or null where there is nothing to take out (preparation, or nothing written). */
+    onRemove: (() -> Unit)? = null,
     /** Mistakes and alerts («عدد الأخطاء»); null for preparation, which is not recited. */
     counts: Pair<Int?, Int?>?,
     onCounts: (Pair<Int?, Int?>) -> Unit,
@@ -379,10 +384,17 @@ private fun ItemEditor(
                 CountStepper("تنبيهات", counts.second, Modifier.weight(1f)) { onCounts(counts.first to it) }
             }
         }
-        if (onEarlier != null || onLater != null) {
+        if (onEarlier != null || onLater != null || onRemove != null) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 onEarlier?.let { OutlinedButton(onClick = it, modifier = Modifier.weight(1f)) { Text("قدّم") } }
                 onLater?.let { OutlinedButton(onClick = it, modifier = Modifier.weight(1f)) { Text("أخّر") } }
+                onRemove?.let {
+                    OutlinedButton(
+                        onClick = it,
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                        modifier = Modifier.weight(1f),
+                    ) { Text("احذف") }
+                }
             }
         }
     }
@@ -437,36 +449,71 @@ private fun repeatLabel(items: List<RepeatOptions>): String = when {
     else -> "أعد المراجعة"
 }
 
-/** What «في الجلسة الجاية» does to [o]'s sessions. */
-private fun nextSessionText(o: RepeatOptions): String {
-    val finish = if (o.finishBefore != null && o.finishAfter != null) {
-        " الختم يصير ${DateText.long(o.finishAfter)} بدل ${DateText.long(o.finishBefore)}."
+/** «البقرة 31-40» و«البقرة 21-30». */
+private fun quoted(passages: List<String>): String = passages.joinToString(" و") { "«$it»" }
+
+/** «مع»: what [o] joins on [t]'s day, and that nothing else moves. */
+private fun withText(o: RepeatOptions, t: RepeatTarget): String {
+    val again = if (o.feminine) "تعيدها" else "تعيده"
+    return when {
+        t.merged != null -> "تنضاف للمراجعة الصغرى اللي هناك، فتصير: ${t.merged}."
+        t.alongside.isNotEmpty() -> "$again مع ${quoted(t.alongside)}، وجدولك ما يتغيّر."
+        t.joins -> "مع اللي عليك ذاك اليوم، وجدولك ما يتغيّر."
+        t.day == null -> "بجلسة زيادة بعد هذي، وجدولك ما يتغيّر."
+        else -> "بجلسة زيادة ذاك اليوم، وجدولك ما يتغيّر."
+    }
+}
+
+/** «بدل»: what moves for [o] from [t]'s session on. */
+private fun insteadText(o: RepeatOptions, t: RepeatTarget): String {
+    val finish = if (t.finishBefore != null && t.finishAfter != null && t.finishBefore != t.finishAfter) {
+        " الختم يصير ${DateText.long(t.finishAfter)} بدل ${DateText.long(t.finishBefore)}."
     } else {
         ""
     }
+    val there = t.there?.let { "«$it»" } ?: "اللي هناك"
     return when {
-        o.item == Item.NEW -> "بدل الدرس الجاي، وكل درس بعده ياخذ مكان اللي بعده.$finish"
-        o.main -> "بدل المراجعة الجاية، وكل مراجعة بعدها تاخذ مكان اللي بعدها.$finish"
-        o.item == Item.MAJOR -> "بدل المراجعة الكبرى الجاية، وكل مراجعة بعدها تاخذ مكان اللي بعدها، والحفظ ما يتغيّر."
-        else -> "مع المراجعة الصغرى الجاية، فتصير: ${o.merged}."
+        o.item == Item.NEW -> "$there وكل درس بعده يتأخر جلسة.$finish"
+        o.main -> "$there وكل مراجعة بعدها تتأخر جلسة.$finish"
+        o.item == Item.MAJOR -> "$there وكل مراجعة كبرى بعدها تتأخر جلسة، والحفظ ما يتغيّر."
+        else -> "$there وكل مراجعة صغرى بعدها تتأخر جلسة، والحفظ ما يتغيّر."
     }
 }
 
 /**
- * «أعد الدرس» or a review: in its next session (for a lesson or a major review, in place of the next
- * one), or on an extra day before it. [options] are the items that can be repeated, [initial] the one
- * picked first.
+ * «أعد الدرس» or a review: on the day after, with its next session or in its place (the plan then
+ * moves a session), or on a day picked, with what is on it or in place of the same. [options] are the
+ * items that can be repeated, [initial] the one picked first.
  */
 @Composable
-private fun RepeatDialog(options: List<RepeatOptions>, initial: Item, onDismiss: () -> Unit, onPick: (RepeatOptions, RepeatWay) -> Unit) {
+private fun RepeatDialog(
+    options: List<RepeatOptions>,
+    initial: Item,
+    onDismiss: () -> Unit,
+    onPick: (RepeatOptions, RepeatWay, LocalDate?) -> Unit,
+) {
     var item by remember { mutableStateOf(initial) }
     val o = options.firstOrNull { it.item == item } ?: options.firstOrNull() ?: return
-    var way by remember(o.item) { mutableStateOf(if (o.blocked == null) RepeatWay.NEXT_SESSION else RepeatWay.EXTRA_DAY) }
+    val today = remember { LocalDate.now() }
+    var way by remember(o.item) {
+        mutableStateOf(
+            when {
+                o.nextDay?.canWith == true -> RepeatWay.NEXT_DAY
+                o.next?.canWith == true -> RepeatWay.WITH_NEXT
+                o.next?.canInstead == true -> RepeatWay.INSTEAD_OF_NEXT
+                else -> RepeatWay.WITH_DAY
+            },
+        )
+    }
+    var day by remember(o.item) { mutableStateOf<LocalDate?>(null) }
+    var picking by remember { mutableStateOf(false) }
+    val picked = day?.let { o.on(it) }
+    val onDay = way == RepeatWay.WITH_DAY || way == RepeatWay.INSTEAD_OF_DAY
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("أعد ${o.noun}") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (options.size > 1) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         options.forEach { c ->
@@ -475,56 +522,126 @@ private fun RepeatDialog(options: List<RepeatOptions>, initial: Item, onDismiss:
                     }
                 }
                 Hint("اللي سمّعته في هذي الجلسة ينحسب منجز وتبقى أخطاؤه.")
-                if (o.blocked == null) {
-                    val day = o.nextDay?.let { " ${DateText.withWeekday(it)}" }.orEmpty()
-                    OptionRow("في الجلسة الجاية$day", nextSessionText(o), way == RepeatWay.NEXT_SESSION) { way = RepeatWay.NEXT_SESSION }
-                } else {
-                    Hint("في الجلسة الجاية: ${o.blocked}")
+                o.nextDay?.let { t ->
+                    val title = when (t.day) {
+                        null -> "في جلسة زيادة بعدها"
+                        today -> "اليوم، ${DateText.withWeekday(t.day)}"
+                        else -> "في اليوم اللي بعده، ${DateText.withWeekday(t.day)}"
+                    }
+                    if (t.canWith) {
+                        OptionRow(title, withText(o, t), way == RepeatWay.NEXT_DAY) { way = RepeatWay.NEXT_DAY }
+                    } else {
+                        Hint("$title: ${t.blocked ?: t.withBlocked}")
+                    }
                 }
-                o.extraDay?.let { day ->
+                o.next?.let { t ->
+                    val on = t.day?.let { "، ${DateText.withWeekday(it)}" }.orEmpty()
+                    if (t.canWith) {
+                        OptionRow("مع ${o.nextName}$on", withText(o, t), way == RepeatWay.WITH_NEXT) { way = RepeatWay.WITH_NEXT }
+                    } else {
+                        Hint("مع ${o.nextName}: ${t.blocked ?: t.withBlocked}")
+                    }
+                    if (t.canInstead) {
+                        OptionRow("بدل ${o.nextName}$on", insteadText(o, t), way == RepeatWay.INSTEAD_OF_NEXT) { way = RepeatWay.INSTEAD_OF_NEXT }
+                    } else {
+                        Hint("بدل ${o.nextName}: ${t.blocked ?: t.insteadBlocked}")
+                    }
+                }
+                if (o.canPickDay) {
                     OptionRow(
-                        "بجلسة زيادة ${DateText.withWeekday(day)}",
-                        if (o.extraJoins) "مع اللي عليك ذاك اليوم، وجدولك ما يتغيّر." else "في يوم فاضي قبل الجلسة الجاية، وجدولك ما يتغيّر.",
-                        way == RepeatWay.EXTRA_DAY,
-                    ) { way = RepeatWay.EXTRA_DAY }
-                }
-            }
-        },
-        confirmButton = { TextButton(onClick = { onPick(o, way) }) { Text(if (o.feminine) "أعدها" else "أعده") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("إلغاء") } },
-    )
-}
-
-/** «احذف من اليوم»: a lesson or review taken out of today's session; the sessions after it stay. */
-@Composable
-private fun RemoveDialog(options: List<RemoveOptions>, onDismiss: () -> Unit, onPick: (RemoveOptions) -> Unit) {
-    var item by remember { mutableStateOf(options.firstOrNull()?.item) }
-    val o = options.firstOrNull { it.item == item } ?: options.firstOrNull() ?: return
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("احذف ${o.noun} من اليوم") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (options.size > 1) {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        options.forEach { c ->
-                            FilterChip(selected = c.item == o.item, onClick = { item = c.item }, label = { Text(c.item.label) })
+                        "في يوم تختاره",
+                        if (onDay) "" else "مع جلسة ذاك اليوم، أو بدل ${o.thatDay} والخطة تتأخر.",
+                        onDay,
+                    ) {
+                        way = if (picked != null && !picked.canWith && picked.canInstead) RepeatWay.INSTEAD_OF_DAY else RepeatWay.WITH_DAY
+                        if (day == null) picking = true
+                    }
+                    if (onDay) {
+                        Column(Modifier.padding(start = 12.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Pill(day?.let { DateText.withWeekday(it) } ?: "اختر اليوم", onClick = { picking = true }, dropdown = true)
+                            when {
+                                picked == null -> Unit
+                                picked.blocked != null -> Hint(picked.blocked)
+                                else -> {
+                                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        FilterChip(
+                                            selected = way == RepeatWay.WITH_DAY,
+                                            enabled = picked.canWith,
+                                            onClick = { way = RepeatWay.WITH_DAY },
+                                            label = { Text("مع جلسة ذاك اليوم") },
+                                        )
+                                        FilterChip(
+                                            selected = way == RepeatWay.INSTEAD_OF_DAY,
+                                            enabled = picked.canInstead,
+                                            onClick = { way = RepeatWay.INSTEAD_OF_DAY },
+                                            label = { Text("بدل ${o.thatDay}") },
+                                        )
+                                    }
+                                    Hint(
+                                        if (way == RepeatWay.WITH_DAY) {
+                                            picked.withBlocked ?: withText(o, picked)
+                                        } else {
+                                            picked.insteadBlocked ?: insteadText(o, picked)
+                                        },
+                                    )
+                                }
+                            }
                         }
                     }
                 }
-                Text(
-                    if (o.item == Item.NEW) {
-                        "ينشال الدرس من جلسة اليوم، والدروس بعده على حالها، فهذا المقطع ما تحفظه في الخطة."
-                    } else {
-                        "تنشال ${o.noun} من جلسة اليوم، واللي بعدها على حالها."
-                    },
-                )
-                if (o.sessionGoes) Hint("ما يبقى شي في جلسة اليوم، فتنحذف.")
-                Hint("اللي سجّلته عليه اليوم ينحذف معه، وتقدر تتراجع.")
             }
         },
         confirmButton = {
-            TextButton(onClick = { onPick(o) }) {
+            val ok = when (way) {
+                RepeatWay.NEXT_DAY -> o.nextDay?.canWith
+                RepeatWay.WITH_NEXT -> o.next?.canWith
+                RepeatWay.INSTEAD_OF_NEXT -> o.next?.canInstead
+                RepeatWay.WITH_DAY -> picked?.canWith
+                RepeatWay.INSTEAD_OF_DAY -> picked?.canInstead
+            } == true
+            TextButton(onClick = { onPick(o, way, day) }, enabled = ok) { Text(if (o.feminine) "أعدها" else "أعده") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("إلغاء") } },
+    )
+    if (picking) {
+        PickDateDialog(
+            initial = day ?: o.firstDay?.let { maxOf(it, today.plusDays(1)) } ?: today,
+            onDismiss = { picking = false },
+            onPick = {
+                picking = false
+                day = it
+                // A day without the same kind of item takes it alongside what is there.
+                val t = o.on(it)
+                if (way == RepeatWay.INSTEAD_OF_DAY && t?.canInstead != true) way = RepeatWay.WITH_DAY
+                if (way == RepeatWay.WITH_DAY && t?.canWith == false && t.canInstead) way = RepeatWay.INSTEAD_OF_DAY
+            },
+        )
+    }
+}
+
+/** «احذف»: a lesson or review taken out of its session; the sessions after it stay. */
+@Composable
+private fun RemoveDialog(option: RemoveOptions, today: Boolean, onDismiss: () -> Unit, onConfirm: () -> Unit) {
+    val o = option
+    val session = if (today) "جلسة اليوم" else "هذي الجلسة"
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("احذف ${o.noun}") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    when {
+                        o.item != Item.NEW -> "تنشال ${o.noun} من $session، واللي بعدها على حالها."
+                        o.elsewhere -> "ينشال الدرس من $session، والدروس بعده على حالها."
+                        else -> "ينشال الدرس من $session، والدروس بعده على حالها، فهذا المقطع ما تحفظه في الخطة."
+                    },
+                )
+                if (o.sessionGoes) Hint("ما يبقى شي في $session، فتنحذف.")
+                Hint(if (o.feminine) "اللي سجّلته عليها ينحذف معها، وتقدر تتراجع." else "اللي سجّلته عليه ينحذف معه، وتقدر تتراجع.")
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onConfirm) {
                 Text(if (o.feminine) "احذفها" else "احذفه", color = MaterialTheme.colorScheme.error)
             }
         },
@@ -534,7 +651,7 @@ private fun RemoveDialog(options: List<RemoveOptions>, onDismiss: () -> Unit, on
 
 /**
  * «قدّم» or «أخّر» a lesson or review: to the day just before or after, or by the plan, which then moves
- * a session with it.
+ * a session with it: «قدّم» alongside its session before, «أخّر» in place of its next one.
  */
 @Composable
 private fun MoveDialog(option: MoveOptions, onDismiss: () -> Unit, onPick: (MoveWay) -> Unit) {
@@ -546,11 +663,14 @@ private fun MoveDialog(option: MoveOptions, onDismiss: () -> Unit, onPick: (Move
         o.feminine -> "أخّرها"
         else -> "أخّره"
     }
+    // «كل درس بعده ياخذ», «كل مراجعة كبرى بعدها تاخذ».
     val each = when {
         o.item == Item.NEW -> "درس"
         o.main -> "مراجعة"
         else -> o.noun.removePrefix("ال").replace(" ال", " ")
     }
+    val f = o.feminine
+    val after = if (f) "بعدها" else "بعده"
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("${if (o.earlier) "قدّم" else "أخّر"} ${o.noun}") },
@@ -559,7 +679,7 @@ private fun MoveDialog(option: MoveOptions, onDismiss: () -> Unit, onPick: (Move
                 if (o.dayBlocked == null) {
                     OptionRow(
                         "${if (o.earlier) "لليوم اللي قبله" else "لليوم اللي بعده"}، ${DateText.withWeekday(o.day)}",
-                        "بس ${o.noun} ${if (o.feminine) "تنتقل" else "ينتقل"}، وباقي الخطة على حالها.",
+                        "بس ${o.noun} ${if (f) "تنتقل" else "ينتقل"}، وباقي الخطة على حالها.",
                         way == MoveWay.DAY,
                     ) { way = MoveWay.DAY }
                 } else {
@@ -571,12 +691,20 @@ private fun MoveDialog(option: MoveOptions, onDismiss: () -> Unit, onPick: (Move
                     } else {
                         ""
                     }
+                    val becomes = if (f) "تصير" else "يصير"
+                    // Where it goes: alongside the passage there, or into a session with none written yet.
+                    val goes = when {
+                        o.planThere.isNotEmpty() && o.earlier -> "$becomes مع ${quoted(o.planThere)}"
+                        o.planThere.isNotEmpty() -> "${if (f) "تاخذ" else "ياخذ"} مكان ${quoted(o.planThere)}"
+                        o.earlier -> "$becomes في الجلسة اللي ${if (f) "قبلها" else "قبله"}"
+                        else -> "$becomes في الجلسة اللي ${if (f) "بعدها" else "بعده"}"
+                    }
                     OptionRow(
                         "حسب الخطة، ${DateText.withWeekday(o.planDay)}",
                         if (o.earlier) {
-                            "وكل $each بعده ياخذ مكان اللي قبله، فالخطة تتقدّم جلسة.$finish"
+                            "$goes، وكل $each $after ${if (f) "تاخذ مكان اللي قبلها" else "ياخذ مكان اللي قبله"}، فالخطة تتقدّم جلسة.$finish"
                         } else {
-                            "${if (o.feminine) "تاخذ" else "ياخذ"} مكان اللي بعده، وكل $each بعده يتأخر جلسة.$finish"
+                            "$goes، وكل $each $after ${if (f) "تتأخر" else "يتأخر"} جلسة.$finish"
                         },
                         way == MoveWay.PLAN,
                     ) { way = MoveWay.PLAN }

@@ -13,6 +13,7 @@ import com.sallo.hifz.common.PlanText
 import com.sallo.hifz.data.PlanEntity
 import com.sallo.hifz.data.SessionEntity
 import com.sallo.hifz.data.mainDone
+import com.sallo.hifz.data.pending
 import com.sallo.hifz.data.toSettings
 import com.sallo.hifz.data.withAllDone
 import com.sallo.hifz.hifzApp
@@ -25,15 +26,30 @@ import java.time.LocalDate
 
 /** «تم ✓» from outside the app: the reminder, the widgets and the launcher shortcuts. */
 object QuickDone {
-    /** The session «تم ✓» is about in [plan]: today's, or the current one in a plan without dates. */
+    /**
+     * The session «تم ✓» is about in [plan]: today's (the first still to do, when the day has two), or
+     * the current one in a plan without dates.
+     */
     fun target(plan: PlanEntity, rows: List<SessionEntity>, today: LocalDate): SessionEntity? =
-        if (plan.toSettings().hasDates) rows.firstOrNull { it.localDate == today } else rows.firstOrNull { !it.mainDone(plan) }
+        if (plan.toSettings().hasDates) {
+            rows.firstOrNull { it.localDate == today && it.pending(plan) } ?: rows.firstOrNull { it.localDate == today }
+        } else {
+            rows.firstOrNull { !it.mainDone(plan) }
+        }
 
-    /** Ticks everything of [row] that falls on its day; false when nothing was left to tick. */
+    /**
+     * Ticks everything of [row] that falls on its day, and of the plan's other sessions that day (a
+     * lesson studied again with the next one); false when nothing was left to tick.
+     */
     suspend fun mark(app: HifzApp, plan: PlanEntity, row: SessionEntity): Boolean {
-        val done = row.withAllDone(plan)
-        if (done == row) return false
-        app.repository.updateSession(done)
+        val day = if (plan.toSettings().hasDates) {
+            app.repository.getSessions(plan.id).filter { it.localDate == row.localDate }.ifEmpty { listOf(row) }
+        } else {
+            listOf(row)
+        }
+        val done = day.map { it.withAllDone(plan) }.filterIndexed { i, r -> r != day[i] }
+        if (done.isEmpty()) return false
+        app.repository.updateSessions(done)
         return true
     }
 

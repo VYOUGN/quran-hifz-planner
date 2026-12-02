@@ -101,6 +101,14 @@ fun CardsView(
     val past = if (start > 0) state.entries.subList(0, start) else emptyList()
     val shown = if (showPast || past.isEmpty()) state.entries else state.entries.subList(start, state.entries.size)
     val edges = remember(shown) { groupEdges(shown) }
+    // A day with two sessions (a lesson studied again with the next one) shows its day once.
+    val sameDay = remember(shown) {
+        shown.indices.filter { i ->
+            val a = shown.getOrNull(i - 1) as? SessionEntry
+            val b = shown[i] as? SessionEntry
+            a != null && b != null && b.row.hasDate && a.row.date == b.row.date
+        }.map { shown[it].key }.toSet()
+    }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 4.dp, bottom = 40.dp)) {
         item(key = "hero") { HeroCard(state, onStats) }
         if (state.missed > 0) item(key = "missed") { MissedCard(state.missed, onReschedule) }
@@ -127,7 +135,10 @@ fun CardsView(
             GroupPart(edge) {
                 when (entry) {
                     is WeekEntry -> WeekHeader(entry)
-                    is SessionEntry -> SessionRow(entry.row, divider = edge != Edge.TOP && edge != Edge.ALONE, onToggle, onOpenRow)
+                    is SessionEntry -> {
+                        val again = entry.key in sameDay
+                        SessionRow(entry.row, divider = edge != Edge.TOP && edge != Edge.ALONE && !again, sameDay = again, onToggle, onOpenRow)
+                    }
                 }
             }
         }
@@ -506,14 +517,21 @@ private fun WeekHeader(entry: WeekEntry) {
     }
 }
 
-/** A session: its day on the side, and its items with a check each. */
+/** A session: its day on the side ([sameDay]: a second session of the day above, which shows the day), and its items with a check each. */
 @Composable
-private fun SessionRow(row: RowUi, divider: Boolean, onToggle: (SessionEntity, Item) -> Unit, onOpenRow: (Int) -> Unit) {
+private fun SessionRow(row: RowUi, divider: Boolean, sameDay: Boolean, onToggle: (SessionEntity, Item) -> Unit, onOpenRow: (Int) -> Unit) {
     val today = row.isToday && !row.allDone
     Column(Modifier.fillMaxWidth().background(if (today) LocalDesign.current.accent.copy(alpha = 0.10f) else Color.Transparent)) {
         if (divider) HorizontalDivider(Modifier.padding(horizontal = 14.dp), thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
-        Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 12.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            DayBlock(row) { onOpenRow(row.index) }
+        Row(
+            Modifier.fillMaxWidth().padding(start = 8.dp, end = 12.dp, top = if (sameDay) 0.dp else 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (sameDay) {
+                Box(Modifier.width(58.dp).clip(RoundedCornerShape(12.dp)).clickable { onOpenRow(row.index) }.padding(vertical = 4.dp))
+            } else {
+                DayBlock(row) { onOpenRow(row.index) }
+            }
             Spacer(Modifier.width(6.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 // Nothing to do («—») is left out; a review still to be written shows as a small «+».

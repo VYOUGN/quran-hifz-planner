@@ -46,14 +46,14 @@ object Stats {
             }
         }
 
-        // Today's lesson can still be done, so it does not break the current streak.
+        // Today's lessons (a day can have two) can still be done, so they do not break the current streak.
         var i = rows.indexOfLast { it.date <= today }
-        if (i >= 0 && rows[i].date == today && !rows[i].done) i--
+        while (i >= 0 && rows[i].date == today && !rows[i].done) i--
         var current = 0
         // A study day since the last session, with nothing on it, has already broken the streak.
         if (i >= 0 && !gap(rows[i].date, today)) {
-            while (i >= 0 && rows[i].done) {
-                current++
+            while (i >= 0) {
+                if (rows[i].done) current++ else if (rows[i].date != today) break
                 if (i > 0 && gap(rows[i - 1].date, rows[i].date)) break
                 i--
             }

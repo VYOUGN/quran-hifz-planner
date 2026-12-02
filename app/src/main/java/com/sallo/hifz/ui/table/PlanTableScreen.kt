@@ -278,8 +278,8 @@ fun PlanTableScreen(
                     }.orEmpty()
                 },
                 extraSession = state.plan?.let { plan -> state.settings?.hasSeparateSchedules != true && !row.session.hasMain(plan) } == true,
-                onRepeat = { edited, option, way ->
-                    vm.repeat(edited, option, way)
+                onRepeat = { edited, option, way, day ->
+                    vm.repeat(edited, option, way, day)
                     openRow = null
                 },
                 movesFor = { edited ->

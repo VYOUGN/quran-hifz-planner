@@ -48,9 +48,12 @@ internal enum class DayMark { NONE, DONE, MISSED, TODAY, UPCOMING }
 internal class Glance(val plan: PlanEntity, val rows: List<SessionEntity>, val today: LocalDate) {
     val settings = plan.toSettings()
 
-    /** Today's row, or the current one in a plan without dates. */
-    val focus: SessionEntity? =
-        if (settings.hasDates) rows.firstOrNull { it.localDate == today } else rows.firstOrNull { !it.mainDone(plan) }
+    /** Today's rows (a day can have two sessions), or the current one in a plan without dates. */
+    val todays: List<SessionEntity> =
+        if (settings.hasDates) rows.filter { it.localDate == today } else listOfNotNull(rows.firstOrNull { !it.mainDone(plan) })
+
+    /** Today's first row still to do, or its first. */
+    val focus: SessionEntity? = todays.firstOrNull { it.pending(plan) } ?: todays.firstOrNull()
     val next: SessionEntity? = if (settings.hasDates) rows.firstOrNull { it.localDate > today && it.pending(plan) } else null
     val complete: Boolean = rows.isNotEmpty() && rows.all { it.mainDone(plan) }
     val stats: PlanStats = planStats(plan, rows, today)
@@ -58,7 +61,7 @@ internal class Glance(val plan: PlanEntity, val rows: List<SessionEntity>, val t
     val percent: Int get() = (stats.progress * 100).roundToInt()
 
     /** Something of today is still to do. */
-    val busyToday: Boolean get() = focus?.pending(plan) == true
+    val busyToday: Boolean get() = todays.any { it.pending(plan) }
 
     /** The items of [row] that fall on its day, with ✓ or ○; [withLesson] false leaves the lesson out. */
     fun items(row: SessionEntity, withLesson: Boolean = true): List<String> = buildList {
@@ -78,8 +81,8 @@ internal class Glance(val plan: PlanEntity, val rows: List<SessionEntity>, val t
         val n = next
         return when {
             f != null -> {
-                val heading = if (settings.hasDates) "${PlanText.dayWord(f, plan)} اليوم" else "الجلسة الحالية"
-                (if (f.pending(plan)) heading else "✓ $heading") to PlanText.main(f, plan)
+                val heading = if (settings.hasDates) "${PlanText.dayWord(todays.firstOrNull { it.hasLesson } ?: f, plan)} اليوم" else "الجلسة الحالية"
+                (if (busyToday) heading else "✓ $heading") to todays.map { PlanText.main(it, plan) }.distinct().joinToString("، ")
             }
             complete -> "ما شاء الله" to "اكتملت الخطة"
             n != null -> "الجاية ${DateText.withWeekday(n.localDate)}" to PlanText.main(n, plan)
@@ -93,7 +96,7 @@ internal class Glance(val plan: PlanEntity, val rows: List<SessionEntity>, val t
         val f = focus
         val n = next
         if (f != null) {
-            lines += items(f).ifEmpty { listOf(PlanText.main(f, plan)) }
+            lines += todays.flatMap { items(it) }.distinct().ifEmpty { listOf(PlanText.main(f, plan)) }
         } else {
             lines += when {
                 complete -> "اكتملت الخطة"
@@ -110,9 +113,8 @@ internal class Glance(val plan: PlanEntity, val rows: List<SessionEntity>, val t
      * them as its headline.
      */
     fun details(): String {
-        val f = focus
         val lines = mutableListOf<String>()
-        if (f != null && f.hasLesson) lines += items(f, withLesson = false)
+        lines += todays.filter { it.hasLesson }.flatMap { items(it, withLesson = false) }.distinct()
         if (missed > 0) lines += Plurals.missed(missed)
         return lines.joinToString("\n")
     }
@@ -122,10 +124,10 @@ internal class Glance(val plan: PlanEntity, val rows: List<SessionEntity>, val t
         val start = today.minusDays((today.dayOfWeek.value % 7).toLong())
         return (0..6).map { i ->
             val day = start.plusDays(i.toLong())
-            val row = if (settings.hasDates) rows.firstOrNull { it.localDate == day } else null
+            val on = if (settings.hasDates) rows.filter { it.localDate == day } else emptyList()
             day to when {
-                row == null -> DayMark.NONE
-                !row.pending(plan) -> DayMark.DONE
+                on.isEmpty() -> DayMark.NONE
+                on.none { it.pending(plan) } -> DayMark.DONE
                 day < today -> DayMark.MISSED
                 day == today -> DayMark.TODAY
                 else -> DayMark.UPCOMING
@@ -267,7 +269,7 @@ object WidgetRenderer {
             v.setViewVisibility(id, View.GONE)
             return
         }
-        val done = !row.pending(g.plan)
+        val done = !g.busyToday
         v.setViewVisibility(id, View.VISIBLE)
         ink.picture(v, id) { c ->
             val under = c.seenBackgrounds[c.seenBackgrounds.size / 2] or (0xFF shl 24)

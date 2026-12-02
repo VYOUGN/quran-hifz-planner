@@ -184,18 +184,25 @@ class TableViewModel(private val app: HifzApp, planId: Long) : ViewModel() {
         }
     }
 
-    /** «إعادة»: saves [edited] and studies the item of [option] again by [way]. */
-    fun repeat(edited: SessionEntity, option: RepeatOptions, way: RepeatWay) {
+    /** «إعادة»: saves [edited] and studies the item of [option] again by [way] ([day]: the day picked). */
+    fun repeat(edited: SessionEntity, option: RepeatOptions, way: RepeatWay, day: LocalDate?) {
         val plan = state.value.plan ?: return
         viewModelScope.launch {
-            val before = repo.repeat(plan, edited, option.item, way, LocalDate.now()) ?: return@launch
-            val extra = option.extraDay
+            val before = repo.repeat(plan, edited, option.item, way, LocalDate.now(), day) ?: return@launch
+            val target = when (way) {
+                RepeatWay.NEXT_DAY -> option.nextDay
+                RepeatWay.WITH_NEXT, RepeatWay.INSTEAD_OF_NEXT -> option.next
+                RepeatWay.WITH_DAY, RepeatWay.INSTEAD_OF_DAY -> day?.let { option.on(it) }
+            }
+            val on = target?.day?.let { " ${DateText.withWeekday(it)}" }
+            val again = if (option.feminine) "معادة" else "معاد"
             val message = when {
-                way == RepeatWay.EXTRA_DAY && option.extraJoins && extra != null -> "أضفنا إعادة ${option.noun} على جلسة ${DateText.weekday(extra)}"
-                way == RepeatWay.EXTRA_DAY -> "أضفنا جلسة لإعادة ${option.noun}"
-                option.item == Item.NEW -> "صار الدرس في الجلسة الجاية، والدروس بعده تأخّرت جلسة"
-                option.item == Item.MINOR -> "زدناها على المراجعة الصغرى في الجلسة الجاية"
-                else -> "صارت ${option.noun} في الجلسة الجاية، واللي بعدها تأخّرت جلسة"
+                on == null && way == RepeatWay.NEXT_DAY -> "أضفنا جلسة لإعادة ${option.noun}"
+                on == null -> "${option.noun} $again في الجلسة الجاية"
+                target?.merged != null && !way.instead -> "زدناها على المراجعة الصغرى$on"
+                way.instead && option.item == Item.NEW -> "الدرس $again$on، والدروس بعده تأخّرت جلسة"
+                way.instead -> "${option.noun} $again$on، واللي بعدها تأخّرت جلسة"
+                else -> "${option.noun} $again$on"
             }
             _undo.emit(Undoable(message, plan.id, before))
         }
@@ -210,7 +217,7 @@ class TableViewModel(private val app: HifzApp, planId: Long) : ViewModel() {
             val message = when (way) {
                 MoveWay.DAY -> "$became ${option.noun} ${DateText.withWeekday(option.day)}"
                 MoveWay.PLAN -> if (option.earlier) {
-                    "$became ${option.noun} ${DateText.withWeekday(option.day)}، والخطة تقدّمت جلسة"
+                    "$became ${option.noun} ${option.planDay?.let { DateText.withWeekday(it) }.orEmpty()}، والخطة تقدّمت جلسة"
                 } else {
                     "تأخّرت الخطة جلسة من ${option.noun}"
                 }
@@ -219,12 +226,17 @@ class TableViewModel(private val app: HifzApp, planId: Long) : ViewModel() {
         }
     }
 
-    /** «احذف من اليوم»: takes the item of [option] out of today's session [edited]. */
+    /** «احذف»: takes the item of [option] out of the session [edited]. */
     fun remove(edited: SessionEntity, option: RemoveOptions) {
         val plan = state.value.plan ?: return
         viewModelScope.launch {
             val before = repo.remove(plan, edited, option.item, LocalDate.now()) ?: return@launch
-            val message = if (option.sessionGoes) "حذفنا جلسة اليوم" else "شلنا ${option.noun} من جلسة اليوم"
+            val session = when {
+                state.value.settings?.hasDates != true -> "الجلسة"
+                edited.localDate == LocalDate.now() -> "جلسة اليوم"
+                else -> "جلسة ${DateText.withWeekday(edited.localDate)}"
+            }
+            val message = if (option.sessionGoes) "حذفنا $session" else "شلنا ${option.noun} من $session"
             _undo.emit(Undoable(message, plan.id, before))
         }
     }
@@ -370,9 +382,13 @@ internal fun buildRows(plan: PlanEntity, sessions: List<SessionEntity>, today: L
     }
 }
 
-/** Today's row, or the next day with something still to do; without dates, the first session not done. */
+/**
+ * Today's row (the first still to do, when the day has two), or the next day with something still to
+ * do; without dates, the first session not done.
+ */
 internal fun focusOf(rows: List<RowUi>, hasDates: Boolean): Int? = if (hasDates) {
-    rows.indexOfFirst { it.isToday }.takeIf { it >= 0 }
+    rows.indexOfFirst { it.isToday && !it.allDone }.takeIf { it >= 0 }
+        ?: rows.indexOfFirst { it.isToday }.takeIf { it >= 0 }
         ?: rows.indexOfFirst { !it.isPast && !it.allDone }.takeIf { it >= 0 }
 } else {
     rows.indexOfFirst { !it.mainDone }.takeIf { it >= 0 }

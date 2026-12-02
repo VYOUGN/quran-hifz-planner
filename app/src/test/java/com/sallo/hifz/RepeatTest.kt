@@ -18,6 +18,7 @@ import com.sallo.hifz.plan.PlanBuilder
 import com.sallo.hifz.plan.PlanSettings
 import com.sallo.hifz.plan.PlanTemplate
 import com.sallo.hifz.plan.ScheduleMode
+import com.sallo.hifz.plan.TrackSchedule
 import com.sallo.hifz.plan.Tracks
 import com.sallo.hifz.plan.Vacation
 import com.sallo.hifz.quran.Ranges
@@ -39,14 +40,31 @@ class RepeatTest {
         return plan to rows
     }
 
+    /**
+     * A lesson and a minor review every day from Sunday 1 November, and a generated major review every
+     * other day (1, 3, 5 November…) on its own days: row i is 1 + i November.
+     */
+    private fun daily() = plan(
+        PlanSettings(
+            startDate = d(11, 1),
+            scheduleMode = ScheduleMode.INTERVAL,
+            every = 1,
+            majorMode = MajorMode.RANGE,
+            separateSchedules = true,
+            majorSchedule = TrackSchedule(ScheduleMode.INTERVAL, every = 2),
+        ),
+    )
+
     private fun List<SessionEntity>.options(plan: PlanEntity, at: Int, item: Item, today: LocalDate = this[at].localDate) =
         Repeats.options(plan, this, at, today).first { it.item == item }
 
+    private fun List<SessionEntity>.repeat(plan: PlanEntity, at: Int, item: Item, way: RepeatWay, day: LocalDate? = null) =
+        Repeats.apply(plan, this, at, item, way, this[at].localDate, day)
+
     @Test
-    fun theNextSessionTakesTheLessonAndTheRestMoveOneSessionLater() {
+    fun insteadOfTheNextLessonTheRestMoveOneSessionLater() {
         val (plan, built) = plan()
         val at = 3
-        val today = built[at].localDate
         // Recited with many mistakes; a review written on a later day stays on that day.
         val rows = built.toMutableList().apply {
             set(at, get(at).copy(newDone = false, newGrade = 40, newMistakes = 7))
@@ -54,59 +72,181 @@ class RepeatTest {
         }
         val opts = rows.options(plan, at, Item.NEW)
         assertTrue(opts.main)
-        assertNull(opts.blocked)
-        assertEquals(rows[4].localDate, opts.nextDay)
-        assertEquals(plan.toSettings().calendar.next(rows.last().localDate), opts.finishAfter)
+        val next = opts.next!!
+        assertNull(next.insteadBlocked)
+        assertEquals(rows[4].localDate, next.day)
+        assertEquals(PlanText.lesson(rows[4]), next.there)
+        assertEquals(rows.last().localDate, next.finishBefore)
+        assertEquals(plan.toSettings().calendar.next(rows.last().localDate), next.finishAfter)
 
-        val out = Repeats.apply(plan, rows, at, Item.NEW, RepeatWay.NEXT_SESSION, today)!!
-        assertEquals(rows.size - at, out.size)
+        val out = rows.repeat(plan, at, Item.NEW, RepeatWay.INSTEAD_OF_NEXT)!!
+        assertEquals(rows.size + 1, out.size)
+        assertEquals(out.indices.toList(), out.map { it.idx })
+        for (k in 0..at) assertEquals(rows[k], out[k])
         // The repeat: the same lesson and minor review, on the next session's day, with nothing recorded.
-        assertEquals(rows[at].lesson, out[0].lesson)
-        assertEquals(rows[at].minorRanges, out[0].minorRanges)
-        assertEquals(rows[4].date, out[0].date)
-        assertEquals(rows[4].id, out[0].id)
-        assertFalse(out[0].newDone)
-        assertEquals(0, out[0].newGrade)
-        assertNull(out[0].newMistakes)
+        val again = out[at + 1]
+        assertEquals(rows[at].lesson, again.lesson)
+        assertEquals(rows[at].minorRanges, again.minorRanges)
+        assertEquals(rows[4].date, again.date)
+        assertEquals(rows[4].id, again.id)
+        assertFalse(again.newDone)
+        assertEquals(0, again.newGrade)
+        assertNull(again.newMistakes)
         // Each lesson takes the place of the one after it; the days and the major reviews stay.
-        for (k in 1 until out.size - 1) {
-            assertEquals(rows[at + k].lesson, out[k].lesson)
-            assertEquals(rows[at + k].minorRanges, out[k].minorRanges)
-            assertEquals(rows[at + 1 + k].date, out[k].date)
+        for (k in at + 2 until rows.size) {
+            assertEquals(rows[k - 1].lesson, out[k].lesson)
+            assertEquals(rows[k - 1].minorRanges, out[k].minorRanges)
+            assertEquals(rows[k].date, out[k].date)
         }
-        assertEquals("النبأ", out[1].majorText)
+        assertEquals("النبأ", out[5].majorText)
         // The last lesson goes to a new session on the plan's next day.
         assertEquals(rows.last().lesson, out.last().lesson)
-        assertEquals(opts.finishAfter, out.last().localDate)
+        assertEquals(next.finishAfter, out.last().localDate)
         assertEquals(0L, out.last().id)
-        assertEquals((at + 1 until rows.size + 1).toList(), out.map { it.idx })
         // Repeated: the next session has it again.
-        assertTrue((rows.take(at + 1) + out).options(plan, at, Item.NEW).repeated)
+        assertTrue(out.options(plan, at, Item.NEW).repeated)
+        assertEquals(rows[4].localDate, out.options(plan, at, Item.NEW).repeatedOn)
     }
 
     @Test
-    fun anExtraDayFitsBetweenSessionsWithoutMovingAnything() {
+    fun withTheNextLessonItGetsASessionOfItsOwnThatDay() {
+        val (plan, rows) = daily()
+        val at = 3 // Wednesday 4 November
+        val opts = rows.options(plan, at, Item.NEW)
+        // The day after is the next lesson's day anyway.
+        assertNull(opts.nextDay)
+        val next = opts.next!!
+        assertEquals(d(11, 5), next.day)
+        assertTrue(next.canWith)
+        assertEquals(PlanText.lesson(rows[4]), next.there)
+
+        val out = rows.repeat(plan, at, Item.NEW, RepeatWay.WITH_NEXT)!!
+        assertEquals(rows.size + 1, out.size)
+        for (k in 0..4) assertEquals(rows[k], out[k])
+        val again = out[5]
+        assertEquals(d(11, 5), again.localDate)
+        assertEquals(listOf(PlanText.lesson(rows[4])), next.alongside)
+        assertEquals(rows[at].lesson, again.lesson)
+        assertEquals(Tracks.NEW or Tracks.PREP, again.tracks)
+        assertEquals(0L, again.id)
+        for (k in 5 until rows.size) assertEquals(rows[k].copy(idx = k + 1), out[k + 1])
+        assertTrue(out.options(plan, at, Item.NEW).repeated)
+        assertEquals(d(11, 5), out.options(plan, at, Item.NEW).repeatedOn)
+
+        // Friday's lesson brought earlier by the plan goes alongside both of Thursday's.
+        val earlier = Repeats.moveOptions(plan, out, 6, d(11, 4)).single { it.item == Item.NEW && it.earlier }
+        assertEquals(d(11, 5), earlier.planDay)
+        assertEquals(listOf(PlanText.lesson(rows[4]), PlanText.lesson(rows[at])), earlier.planThere)
+    }
+
+    @Test
+    fun theNextDayIsAFreeDayOrASessionThatTakesItIn() {
         val (plan, rows) = plan()
         // Sunday 1 November, and the next session on Tuesday: Monday is free.
         val opts = rows.options(plan, 0, Item.NEW)
-        assertEquals(d(11, 2), opts.extraDay)
-        assertFalse(opts.extraJoins)
-        val out = Repeats.apply(plan, rows, 0, Item.NEW, RepeatWay.EXTRA_DAY, d(11, 1))!!
-        assertEquals(rows.size, out.size)
-        assertEquals(d(11, 2), out[0].localDate)
-        assertEquals(rows[0].lesson, out[0].lesson)
-        assertNull(out[0].majorRange)
-        assertFalse(out[0].has(Item.MAJOR))
-        for (k in 1 until out.size) {
-            assertEquals(rows[k].copy(idx = k + 1), out[k])
-        }
+        val nextDay = opts.nextDay!!
+        assertEquals(d(11, 2), nextDay.day)
+        assertFalse(nextDay.joins)
+        assertNull(nextDay.there)
+        val out = rows.repeat(plan, 0, Item.NEW, RepeatWay.NEXT_DAY)!!
+        assertEquals(rows.size + 1, out.size)
+        assertEquals(d(11, 2), out[1].localDate)
+        assertEquals(rows[0].lesson, out[1].lesson)
+        assertFalse(out[1].has(Item.MAJOR))
+        for (k in 1 until rows.size) assertEquals(rows[k].copy(idx = k + 1), out[k + 1])
 
-        // Every day a session: no free day, so only the next session is offered.
-        val (daily, dailyRows) = plan(PlanSettings(startDate = d(11, 1), scheduleMode = ScheduleMode.INTERVAL, every = 1))
-        val dailyOpts = dailyRows.options(daily, 0, Item.NEW)
-        assertNull(dailyOpts.extraDay)
-        assertNull(Repeats.apply(daily, dailyRows, 0, Item.NEW, RepeatWay.EXTRA_DAY, d(11, 1)))
-        assertEquals(d(11, 2), dailyOpts.nextDay)
+        // A major review on the day after, a lesson's day without one: it joins that session.
+        val (daily, dailyRows) = daily()
+        val major = dailyRows.options(daily, 2, Item.MAJOR) // Tuesday 3 November
+        assertEquals(d(11, 4), major.nextDay!!.day)
+        assertTrue(major.nextDay!!.joins)
+        assertEquals(d(11, 5), major.next!!.day)
+        val joined = dailyRows.repeat(daily, 2, Item.MAJOR, RepeatWay.NEXT_DAY)!!
+        assertEquals(dailyRows.size, joined.size)
+        assertEquals(dailyRows[3].tracks or Tracks.MAJOR, joined[3].tracks)
+        assertEquals(dailyRows[2].majorRange, joined[3].majorRange)
+        assertEquals(dailyRows[3].lesson, joined[3].lesson)
+        for (k in dailyRows.indices) if (k != 3) assertEquals(dailyRows[k], joined[k])
+    }
+
+    @Test
+    fun aMajorReviewWithOrInsteadOfTheNextOne() {
+        val (plan, built) = daily()
+        val at = 2 // Tuesday 3 November
+        val rows = built.toMutableList().apply { set(at, get(at).copy(majorMistakes = 6)) }
+        val next = rows.options(plan, at, Item.MAJOR).next!!
+        assertEquals(d(11, 5), next.day)
+        assertEquals(PlanText.major(rows[4]), next.there)
+        assertNull(next.finishAfter)
+
+        // With it: a session of its own that day, and the next one stays.
+        val with = rows.repeat(plan, at, Item.MAJOR, RepeatWay.WITH_NEXT)!!
+        assertEquals(rows.size + 1, with.size)
+        assertEquals(rows[4], with[4])
+        assertEquals(Tracks.MAJOR, with[5].tracks)
+        assertEquals(rows[at].majorRange, with[5].majorRange)
+        assertNull(with[5].majorMistakes)
+        assertEquals(d(11, 5), with[5].localDate)
+
+        // Instead of it: every major review from there moves one major day on; the lessons stay.
+        val instead = rows.repeat(plan, at, Item.MAJOR, RepeatWay.INSTEAD_OF_NEXT)!!
+        assertEquals(rows.size, instead.size)
+        assertEquals(rows[at].majorRange, instead[4].majorRange)
+        assertEquals(rows[4].majorRange, instead[6].majorRange)
+        assertEquals(rows[6].majorRange, instead[8].majorRange)
+        for (k in rows.indices) assertEquals(rows[k].lesson, instead[k].lesson)
+        assertTrue(instead.options(plan, at, Item.MAJOR).repeated)
+
+        // A ticked review after it stays where it is, so only «مع» is left.
+        val ticked = rows.toMutableList().apply { set(8, get(8).copy(majorDone = true)) }
+        val blocked = ticked.options(plan, at, Item.MAJOR).next!!
+        assertNotNull(blocked.insteadBlocked)
+        assertTrue(blocked.canWith)
+        assertNull(ticked.repeat(plan, at, Item.MAJOR, RepeatWay.INSTEAD_OF_NEXT))
+    }
+
+    @Test
+    fun aDayPickedTakesItAlongsideOrInPlaceOfThatDaysOwn() {
+        val (plan, rows) = daily()
+        val at = 3 // Wednesday 4 November
+        val opts = rows.options(plan, at, Item.NEW)
+        assertEquals(d(11, 4), opts.firstDay)
+        val sunday = opts.on(d(11, 8))!!
+        assertTrue(sunday.canWith)
+        assertTrue(sunday.canInstead)
+        assertEquals(PlanText.lesson(rows[7]), sunday.there)
+
+        val with = rows.repeat(plan, at, Item.NEW, RepeatWay.WITH_DAY, d(11, 8))!!
+        assertEquals(rows.size + 1, with.size)
+        assertEquals(rows[7], with[7])
+        assertEquals(d(11, 8), with[8].localDate)
+        assertEquals(rows[at].lesson, with[8].lesson)
+
+        val instead = rows.repeat(plan, at, Item.NEW, RepeatWay.INSTEAD_OF_DAY, d(11, 8))!!
+        assertEquals(rows.size + 1, instead.size)
+        // The lessons before that day stay; from it on, each one moves a session on.
+        for (k in 0..6) assertEquals(rows[k], instead[k])
+        assertEquals(rows[at].lesson, instead[7].lesson)
+        assertEquals(rows[7].lesson, instead[8].lesson)
+        assertEquals(rows.last().lesson, instead.last().lesson)
+
+        // A day gone by, or a vacation, cannot be picked.
+        assertNotNull(opts.on(d(11, 2))!!.blocked)
+        val off = plan.copy(vacations = Vacation.encode(listOf(Vacation(d(11, 10), d(11, 12)))))
+        assertNotNull(rows.options(off, at, Item.NEW).on(d(11, 11))!!.blocked)
+        assertNull(Repeats.apply(off, rows, at, Item.NEW, RepeatWay.WITH_DAY, d(11, 4), d(11, 11)))
+
+        // A day without a major review: alongside that day's lesson, but nothing to take the place of.
+        val major = rows.options(plan, 2, Item.MAJOR).on(d(11, 6))!!
+        assertTrue(major.canWith)
+        assertTrue(major.joins)
+        assertFalse(major.canInstead)
+        // A day without any session: one of its own.
+        val (sunTueThu, sttRows) = plan()
+        val monday = sttRows.options(sunTueThu, 3, Item.NEW).on(d(11, 16))!!
+        assertTrue(monday.canWith)
+        assertFalse(monday.joins)
+        assertNull(monday.there)
     }
 
     @Test
@@ -114,9 +254,11 @@ class RepeatTest {
         val (plan, built) = plan()
         val rows = built.toMutableList().apply { set(6, get(6).copy(newDone = true)) }
         val today = rows[3].localDate
-        val opts = rows.options(plan, 3, Item.NEW)
-        assertNotNull(opts.blocked)
-        assertNull(Repeats.apply(plan, rows, 3, Item.NEW, RepeatWay.NEXT_SESSION, today))
+        val next = rows.options(plan, 3, Item.NEW).next!!
+        assertNotNull(next.insteadBlocked)
+        assertNull(Repeats.apply(plan, rows, 3, Item.NEW, RepeatWay.INSTEAD_OF_NEXT, today))
+        // Alongside it still works.
+        assertNotNull(Repeats.apply(plan, rows, 3, Item.NEW, RepeatWay.WITH_NEXT, today))
         // A session still to come is not one to repeat.
         assertTrue(Repeats.options(plan, rows, 4, today).isEmpty())
         assertTrue(Repeats.options(plan, rows, 2, today).isNotEmpty())
@@ -126,58 +268,48 @@ class RepeatTest {
     fun aMajorReviewTakesTheNextOnesPlaceAndTheLessonsStay() {
         val (plan, built) = plan(PlanSettings(startDate = d(11, 1), majorMode = MajorMode.RANGE))
         val at = 3
-        val today = built[at].localDate
         val rows = built.toMutableList().apply { set(at, get(at).copy(majorMistakes = 6)) }
-        assertEquals(listOf(Item.NEW, Item.MINOR, Item.MAJOR), Repeats.options(plan, rows, at, today).map { it.item })
+        assertEquals(listOf(Item.NEW, Item.MINOR, Item.MAJOR), Repeats.options(plan, rows, at, rows[at].localDate).map { it.item })
         val opts = rows.options(plan, at, Item.MAJOR)
         assertFalse(opts.main)
-        assertNull(opts.blocked)
         assertFalse(opts.repeated)
-        assertEquals(rows[4].localDate, opts.nextDay)
-        assertNull(opts.finishAfter)
 
-        val out = Repeats.apply(plan, rows, at, Item.MAJOR, RepeatWay.NEXT_SESSION, today)!!
+        val out = rows.repeat(plan, at, Item.MAJOR, RepeatWay.INSTEAD_OF_NEXT)!!
         // Nothing is added: the last generated review goes round again after the plan.
-        assertEquals(rows.size - at - 1, out.size)
-        assertEquals(rows[at].majorRange, out[0].majorRange)
-        assertNull(out[0].majorMistakes)
-        for (k in 1 until out.size) assertEquals(rows[at + k].majorRange, out[k].majorRange)
+        assertEquals(rows.size, out.size)
+        assertEquals(rows[at].majorRange, out[at + 1].majorRange)
+        assertNull(out[at + 1].majorMistakes)
+        for (k in at + 2 until out.size) assertEquals(rows[k - 1].majorRange, out[k].majorRange)
         // The lessons and minor reviews keep their days.
-        for (k in out.indices) {
-            val was = rows[at + 1 + k]
-            assertEquals(was.copy(majorStart = out[k].majorStart, majorEnd = out[k].majorEnd, majorLead = out[k].majorLead), out[k])
+        for (k in at + 1 until out.size) {
+            assertEquals(rows[k].copy(majorStart = out[k].majorStart, majorEnd = out[k].majorEnd, majorLead = out[k].majorLead), out[k])
         }
-        assertTrue((rows.take(at + 1) + out).options(plan, at, Item.MAJOR).repeated)
-
-        // A ticked review after it stays where it is.
-        val ticked = rows.toMutableList().apply { set(8, get(8).copy(majorDone = true)) }
-        assertNotNull(ticked.options(plan, at, Item.MAJOR).blocked)
 
         // In a plan of reviews only, the review is the main item: the last one gets a session of its own.
         val (reviews, reviewRows) = plan(PlanSettings(startDate = d(11, 1), includeNew = false, majorMode = MajorMode.RANGE))
         val main = Repeats.options(reviews, reviewRows, 2, reviewRows[2].localDate).single()
         assertTrue(main.main)
         assertEquals("المراجعة", main.noun)
-        assertEquals(reviewRows.size - 2, Repeats.apply(reviews, reviewRows, 2, Item.MAJOR, RepeatWay.NEXT_SESSION, reviewRows[2].localDate)!!.size)
+        assertEquals("المراجعة الجاية", main.nextName)
+        assertEquals(reviewRows.size + 1, reviewRows.repeat(reviews, 2, Item.MAJOR, RepeatWay.INSTEAD_OF_NEXT)!!.size)
     }
 
     @Test
     fun aMajorReviewWrittenByHandMovesAndTheLastOneWrittenKeepsASession() {
         val (plan, built) = plan()
         val at = 2
-        val today = built[at].localDate
         val last = built.lastIndex
         val rows = built.toMutableList().apply {
             set(at, get(at).copy(majorText = "الرحمن - الواقعة", majorGrade = 40))
             set(last, get(last).copy(majorText = "النبأ"))
         }
-        assertNull(rows.options(plan, at, Item.MAJOR).blocked)
-        val out = Repeats.apply(plan, rows, at, Item.MAJOR, RepeatWay.NEXT_SESSION, today)!!
-        assertEquals("الرحمن - الواقعة", out[0].majorText)
-        assertEquals(0, out[0].majorGrade)
-        assertNull(out[1].majorText)
+        assertTrue(rows.options(plan, at, Item.MAJOR).next!!.canInstead)
+        val out = rows.repeat(plan, at, Item.MAJOR, RepeatWay.INSTEAD_OF_NEXT)!!
+        assertEquals("الرحمن - الواقعة", out[at + 1].majorText)
+        assertEquals(0, out[at + 1].majorGrade)
+        assertNull(out[at + 2].majorText)
         // The plan's last review moves past its last day, to a session of its own.
-        assertEquals(rows.size - at, out.size)
+        assertEquals(rows.size + 1, out.size)
         val tail = out.last()
         assertEquals("النبأ", tail.majorText)
         assertEquals(Tracks.MAJOR, tail.tracks)
@@ -191,79 +323,86 @@ class RepeatTest {
     fun aMinorReviewIsAddedToTheNextOne() {
         val (plan, rows) = plan()
         val at = 6
-        val today = rows[at].localDate
-        val opts = rows.options(plan, at, Item.MINOR)
-        assertNull(opts.blocked)
-        assertFalse(opts.repeated)
-        assertEquals(rows[at + 1].localDate, opts.nextDay)
-        val out = Repeats.apply(plan, rows, at, Item.MINOR, RepeatWay.NEXT_SESSION, today)!!
-        assertEquals(rows.size - at - 1, out.size)
+        val next = rows.options(plan, at, Item.MINOR).next!!
+        assertTrue(next.canWith)
+        assertFalse(rows.options(plan, at, Item.MINOR).repeated)
+        assertEquals(rows[at + 1].localDate, next.day)
+        val out = rows.repeat(plan, at, Item.MINOR, RepeatWay.WITH_NEXT)!!
+        assertEquals(rows.size, out.size)
         val merged = Ranges.merge(Ranges.decode(rows[at].minorRanges) + Ranges.decode(rows[at + 1].minorRanges))
-        assertEquals(Ranges.encode(merged), out[0].minorRanges)
+        assertEquals(Ranges.encode(merged), out[at + 1].minorRanges)
         assertTrue(Ranges.subtract(Ranges.decode(rows[at].minorRanges), merged).isEmpty())
-        assertEquals(PlanText.minor(out[0]), opts.merged)
-        // Its lesson and everything after stay.
-        assertEquals(rows[at + 1].copy(minorRanges = out[0].minorRanges), out[0])
-        for (k in 1 until out.size) assertEquals(rows[at + 1 + k], out[k])
+        assertEquals(PlanText.minor(out[at + 1]), next.merged)
+        // Its lesson and everything else stay.
+        assertEquals(rows[at + 1].copy(minorRanges = out[at + 1].minorRanges), out[at + 1])
+        for (k in rows.indices) if (k != at + 1) assertEquals(rows[k], out[k])
         // Once added, the next session goes over it again.
-        assertTrue((rows.take(at + 1) + out).options(plan, at, Item.MINOR).repeated)
+        assertTrue(out.options(plan, at, Item.MINOR).repeated)
+
+        // Instead of the next one: the minor reviews move a session on, and the last gets a session after the plan.
+        val instead = rows.repeat(plan, at, Item.MINOR, RepeatWay.INSTEAD_OF_NEXT)!!
+        assertEquals(rows.size + 1, instead.size)
+        assertEquals(rows[at].minorRanges, instead[at + 1].minorRanges)
+        assertEquals(rows[at + 1].minorRanges, instead[at + 2].minorRanges)
+        assertEquals(rows.last().minorRanges, instead.last().minorRanges)
+        assertEquals(Tracks.MINOR, instead.last().tracks)
+        for (k in rows.indices) assertEquals(rows[k].lesson, instead[k].lesson)
 
         // A minor review that takes in the whole juz so far already has it next time.
         val (juz, juzRows) = plan(PlanSettings(startDate = d(11, 1), minorMode = MinorMode.CUMULATIVE_JUZ))
         val covered = juzRows.options(juz, 3, Item.MINOR)
         assertTrue(covered.repeated)
-        assertNotNull(covered.blocked)
-        assertNull(Repeats.apply(juz, juzRows, 3, Item.MINOR, RepeatWay.NEXT_SESSION, juzRows[3].localDate))
-        assertEquals(d(11, 9), covered.extraDay)
+        assertNotNull(covered.next!!.withBlocked)
+        assertNull(juzRows.repeat(juz, 3, Item.MINOR, RepeatWay.WITH_NEXT))
+        assertEquals(d(11, 9), covered.nextDay!!.day)
     }
 
     @Test
-    fun reviewsGetAnExtraDayOfTheirOwnAndShareIt() {
+    fun reviewsGetADayOfTheirOwnAndShareIt() {
         val (plan, built) = plan()
         val at = 3 // Sunday 8 November
-        val today = built[at].localDate
         val rows = built.toMutableList().apply { set(at, get(at).copy(majorText = "الملك")) }
         val minor = rows.options(plan, at, Item.MINOR)
-        assertEquals(d(11, 9), minor.extraDay)
-        assertFalse(minor.extraJoins)
-        val out = Repeats.apply(plan, rows, at, Item.MINOR, RepeatWay.EXTRA_DAY, today)!!
-        val extra = out[0]
+        assertEquals(d(11, 9), minor.nextDay!!.day)
+        assertFalse(minor.nextDay!!.joins)
+        val out = rows.repeat(plan, at, Item.MINOR, RepeatWay.NEXT_DAY)!!
+        val extra = out[at + 1]
         assertEquals(d(11, 9), extra.localDate)
         assertEquals(Tracks.MINOR, extra.tracks)
         assertEquals(rows[at].minorRanges, extra.minorRanges)
         assertFalse(extra.hasLesson)
         assertFalse(extra.hasMain(plan))
-        for (k in 1 until out.size) assertEquals(rows[at + k].copy(idx = rows[at + k].idx + 1), out[k])
+        for (k in at + 1 until rows.size) assertEquals(rows[k].copy(idx = k + 1), out[k + 1])
 
         // The major review on the same day joins it.
-        val withExtra = rows.take(at + 1) + out
-        val major = withExtra.options(plan, at, Item.MAJOR)
-        assertEquals(d(11, 9), major.extraDay)
-        assertTrue(major.extraJoins)
-        val joined = Repeats.apply(plan, withExtra, at, Item.MAJOR, RepeatWay.EXTRA_DAY, today)!!
-        assertEquals(withExtra.size - at - 1, joined.size)
-        assertEquals(Tracks.MINOR or Tracks.MAJOR, joined[0].tracks)
-        assertEquals("الملك", joined[0].majorText)
-        assertEquals(extra.minorRanges, joined[0].minorRanges)
+        val major = out.options(plan, at, Item.MAJOR)
+        assertEquals(d(11, 9), major.nextDay!!.day)
+        assertTrue(major.nextDay!!.joins)
+        val joined = out.repeat(plan, at, Item.MAJOR, RepeatWay.NEXT_DAY)!!
+        assertEquals(out.size, joined.size)
+        assertEquals(Tracks.MINOR or Tracks.MAJOR, joined[at + 1].tracks)
+        assertEquals("الملك", joined[at + 1].majorText)
+        assertEquals(extra.minorRanges, joined[at + 1].minorRanges)
         // So does the lesson, with the minor review already there.
-        val lesson = withExtra.options(plan, at, Item.NEW)
-        assertTrue(lesson.extraJoins)
+        assertTrue(out.options(plan, at, Item.NEW).nextDay!!.joins)
 
         // The extra session can be repeated too, and it has no lesson.
-        val after = withExtra.take(at + 1) + joined
-        assertEquals(listOf(Item.MINOR, Item.MAJOR), Repeats.options(plan, after, at + 1, d(11, 9)).map { it.item })
+        assertEquals(listOf(Item.MINOR, Item.MAJOR), Repeats.options(plan, joined, at + 1, d(11, 9)).map { it.item })
     }
 
-    private fun List<SessionEntity>.move(plan: PlanEntity, at: Int, item: Item, earlier: Boolean, way: MoveWay) =
-        Repeats.move(plan, this, at, item, earlier, way, this[at].localDate)
+    private fun List<SessionEntity>.move(plan: PlanEntity, at: Int, item: Item, earlier: Boolean, way: MoveWay, today: LocalDate = this[at].localDate) =
+        Repeats.move(plan, this, at, item, earlier, way, today)
 
-    private fun List<SessionEntity>.moveOptions(plan: PlanEntity, at: Int, item: Item, earlier: Boolean) =
-        Repeats.moveOptions(plan, this, at, this[at].localDate).single { it.item == item && it.earlier == earlier }
+    private fun List<SessionEntity>.moveOptions(plan: PlanEntity, at: Int, item: Item, earlier: Boolean, today: LocalDate = this[at].localDate) =
+        Repeats.moveOptions(plan, this, at, today).single { it.item == item && it.earlier == earlier }
 
     @Test
     fun aLessonMovesToTheNextDayAloneOrTheWholePlanMovesASession() {
         val (plan, rows) = plan()
         val at = 3 // Sunday 8 November: a lesson and its minor review, the major review not written
+
+        // Today's session has nothing to bring earlier.
+        assertTrue(Repeats.moveOptions(plan, rows, at, rows[at].localDate).none { it.earlier })
 
         // The next day: only the lesson goes; its session keeps the minor review.
         val day = rows.moveOptions(plan, at, Item.NEW, earlier = false)
@@ -279,6 +418,7 @@ class RepeatTest {
 
         // By the plan: it takes Tuesday's place, every later lesson the one after, and the plan ends a session later.
         assertEquals(rows[at + 1].localDate, day.planDay)
+        assertEquals(listOf(PlanText.lesson(rows[at + 1])), day.planThere)
         assertEquals(rows.last().localDate, day.finishBefore)
         assertEquals(plan.toSettings().calendar.next(rows.last().localDate), day.finishAfter)
         val planned = rows.move(plan, at, Item.NEW, earlier = false, MoveWay.PLAN)!!
@@ -299,31 +439,36 @@ class RepeatTest {
     }
 
     @Test
-    fun aLessonMovesToTheDayBeforeAndThePlanComesASessionEarlier() {
+    fun byThePlanALessonGoesWithTheLessonBeforeIt() {
         val (plan, built) = plan()
         val rows = built.mapIndexed { i, r -> if (i <= 3) r.copy(newDone = true) else r }
-        val at = 4 // Tuesday 10 November
-        val opts = rows.moveOptions(plan, at, Item.NEW, earlier = true)
+        val at = 4 // Tuesday 10 November, seen on Sunday 8 November
+        val today = d(11, 8)
+        val opts = rows.moveOptions(plan, at, Item.NEW, earlier = true, today)
+        // The day before is free; by the plan it goes with Sunday's lesson.
         assertEquals(d(11, 9), opts.day)
-        assertEquals(d(11, 9), opts.planDay)
+        assertEquals(d(11, 8), opts.planDay)
+        assertEquals(listOf(PlanText.lesson(rows[3])), opts.planThere)
         assertNull(opts.planBlocked)
         assertEquals(rows.last().localDate, opts.finishBefore)
         assertEquals(rows[rows.size - 2].localDate, opts.finishAfter)
 
-        val out = rows.move(plan, at, Item.NEW, earlier = true, MoveWay.PLAN)!!
+        val out = rows.move(plan, at, Item.NEW, earlier = true, MoveWay.PLAN, today)!!
         assertEquals(rows.size, out.size)
         for (k in 0..3) assertEquals(rows[k], out[k])
-        assertEquals(d(11, 9), out[4].localDate)
+        // A session of its own on Sunday, without a second minor review.
+        assertEquals(d(11, 8), out[4].localDate)
         assertEquals(rows[4].lesson, out[4].lesson)
-        assertEquals(rows[4].minorRanges, out[4].minorRanges)
+        assertEquals(Tracks.NEW or Tracks.PREP, out[4].tracks)
         for (k in 5 until out.size) {
             assertEquals(rows[k - 1].date, out[k].date)
             assertEquals(rows[k - 1].id, out[k].id)
             assertEquals(rows[k].lesson, out[k].lesson)
+            assertEquals(rows[k].minorRanges, out[k].minorRanges)
         }
 
         // Only to the day before: Tuesday keeps its minor review, and nothing after it moves.
-        val alone = rows.move(plan, at, Item.NEW, earlier = true, MoveWay.DAY)!!
+        val alone = rows.move(plan, at, Item.NEW, earlier = true, MoveWay.DAY, today)!!
         assertEquals(rows.size + 1, alone.size)
         assertEquals(d(11, 9), alone[4].localDate)
         assertEquals(rows[4].lesson, alone[4].lesson)
@@ -331,9 +476,43 @@ class RepeatTest {
         assertFalse(alone[5].hasLesson)
         assertEquals(rows[4].minorRanges, alone[5].minorRanges)
 
-        // A day before that has a lesson of its own gets a second one.
-        val sunday = rows.move(plan, 3, Item.NEW, earlier = true, MoveWay.PLAN)!!
-        assertEquals(d(11, 7), sunday[3].localDate)
+        // A lesson before that has gone by cannot take it.
+        val late = rows.moveOptions(plan, at, Item.NEW, earlier = true, today = d(11, 9))
+        assertNotNull(late.planBlocked)
+        assertNull(late.dayBlocked)
+    }
+
+    @Test
+    fun byThePlanAReviewGoesWithTheReviewBeforeItOnItsOwnDays() {
+        // The user's plan: on Thursday 5 November, «قدّم» the major review went to Wednesday, not to Tuesday's review.
+        val (plan, rows) = daily()
+        val at = 4 // Thursday 5 November
+        val today = d(11, 3)
+        val opts = rows.moveOptions(plan, at, Item.MAJOR, earlier = true, today)
+        assertEquals(d(11, 4), opts.day)
+        assertEquals(d(11, 3), opts.planDay)
+        assertEquals(listOf(PlanText.major(rows[2])), opts.planThere)
+        assertNull(opts.planBlocked)
+
+        val out = rows.move(plan, at, Item.MAJOR, earlier = true, MoveWay.PLAN, today)!!
+        assertEquals(rows.size + 1, out.size)
+        for (k in 0..2) assertEquals(rows[k], out[k])
+        // Tuesday: its own review, and Thursday's in a session of its own.
+        assertEquals(d(11, 3), out[3].localDate)
+        assertEquals(Tracks.MAJOR, out[3].tracks)
+        assertEquals(rows[at].majorRange, out[3].majorRange)
+        assertEquals(rows[3], out[4].copy(idx = 3))
+        // Every later review comes a major day earlier; the lessons stay.
+        assertEquals(rows[6].majorRange, out[5].majorRange)
+        assertEquals(rows[8].majorRange, out[7].majorRange)
+        for (k in at until rows.size) assertEquals(rows[k].lesson, out[k + 1].lesson)
+
+        // A minor review by the plan joins the one before it.
+        val minor = rows.move(plan, 5, Item.MINOR, earlier = true, MoveWay.PLAN, today)!!
+        assertEquals(rows.size, minor.size)
+        val merged = Ranges.merge(Ranges.decode(rows[4].minorRanges) + Ranges.decode(rows[5].minorRanges))
+        assertEquals(Ranges.encode(merged), minor[4].minorRanges)
+        assertEquals(rows[6].minorRanges, minor[5].minorRanges)
     }
 
     @Test
@@ -343,17 +522,19 @@ class RepeatTest {
             set(4, get(4).copy(majorText = "الملك"))
             set(5, get(5).copy(majorText = "نوح"))
         }
-        val earlier = rows.moveOptions(plan, 4, Item.MAJOR, earlier = true)
+        val today = d(11, 1)
+        val earlier = rows.moveOptions(plan, 4, Item.MAJOR, earlier = true, today)
         assertFalse(earlier.main)
         assertNull(earlier.finishAfter)
-        val out = rows.move(plan, 4, Item.MAJOR, earlier = true, MoveWay.PLAN)!!
-        assertEquals(rows.size + 1, out.size)
-        assertEquals(d(11, 9), out[4].localDate)
-        assertEquals("الملك", out[4].majorText)
-        assertEquals(Tracks.MAJOR, out[4].tracks)
-        assertEquals("نوح", out[5].majorText)
-        assertEquals(rows[4].lesson, out[5].lesson)
-        assertNull(out[6].majorText)
+        // Its session before is Sunday's, with no review written: that one takes it.
+        assertEquals(d(11, 8), earlier.planDay)
+        val out = rows.move(plan, 4, Item.MAJOR, earlier = true, MoveWay.PLAN, today)!!
+        assertEquals(rows.size, out.size)
+        assertEquals("الملك", out[3].majorText)
+        assertEquals(rows[3].lesson, out[3].lesson)
+        assertEquals("نوح", out[4].majorText)
+        assertEquals(rows[4].lesson, out[4].lesson)
+        assertNull(out[5].majorText)
 
         // Later by the plan: Tuesday's review goes to Thursday, Thursday's to Sunday, and the lessons stay.
         val later = rows.move(plan, 4, Item.MAJOR, earlier = false, MoveWay.PLAN)!!
@@ -373,25 +554,27 @@ class RepeatTest {
 
         // In a plan of reviews only the review is the main item: the plan ends a session earlier.
         val (reviews, reviewRows) = plan(PlanSettings(startDate = d(11, 1), includeNew = false, majorMode = MajorMode.RANGE))
-        val main = reviewRows.moveOptions(reviews, 2, Item.MAJOR, earlier = true)
+        val main = reviewRows.moveOptions(reviews, 2, Item.MAJOR, earlier = true, today)
         assertTrue(main.main)
+        assertEquals(d(11, 3), main.planDay)
         assertEquals(reviewRows[reviewRows.size - 2].localDate, main.finishAfter)
-        val moved = reviewRows.move(reviews, 2, Item.MAJOR, earlier = true, MoveWay.PLAN)!!
+        val moved = reviewRows.move(reviews, 2, Item.MAJOR, earlier = true, MoveWay.PLAN, today)!!
         assertEquals(reviewRows.size, moved.size)
-        assertEquals(d(11, 4), moved[2].localDate)
+        assertEquals(d(11, 3), moved[2].localDate)
         assertEquals(reviewRows[2].majorRange, moved[2].majorRange)
+        assertEquals(d(11, 5), moved[3].localDate)
         assertEquals(reviewRows[3].majorRange, moved[3].majorRange)
     }
 
     @Test
-    fun anItemTakenOutOfTodayLeavesTheRestAlone() {
+    fun anItemTakenOutOfAnySessionLeavesTheRestAlone() {
         val (plan, built) = plan()
         val today = built[3].localDate // Sunday 8 November
         val rows = built.toMutableList().apply { set(3, get(3).copy(majorText = "الملك", majorMistakes = 2)) }
-        assertTrue(Repeats.removeOptions(plan, rows, 4, today).isEmpty())
         val opts = Repeats.removeOptions(plan, rows, 3, today)
         assertEquals(listOf(Item.NEW, Item.MINOR, Item.MAJOR), opts.map { it.item })
         assertTrue(opts.none { it.sessionGoes })
+        assertFalse(opts.first().elsewhere)
 
         val noLesson = Repeats.remove(plan, rows, 3, Item.NEW, today)!!
         assertEquals(rows.size, noLesson.size)
@@ -407,19 +590,30 @@ class RepeatTest {
         assertFalse(noMajor[3].has(Item.MAJOR))
         assertEquals(rows[3].lesson, noMajor[3].lesson)
 
+        // A session still to come, and one gone by, too.
+        val future = Repeats.remove(plan, rows, 6, Item.NEW, today)!!
+        assertFalse(future[6].hasLesson)
+        assertEquals(rows[6].minorRanges, future[6].minorRanges)
+        assertNotNull(Repeats.remove(plan, rows, 1, Item.MINOR, today))
+
         // The first session has only its lesson: taking it out takes the session away.
         val single = Repeats.removeOptions(plan, built, 0, d(11, 1)).single()
         assertTrue(single.sessionGoes)
         val gone = Repeats.remove(plan, built, 0, Item.NEW, d(11, 1))!!
         assertEquals(built.size - 1, gone.size)
         assertEquals(built[1].copy(idx = 0), gone[0])
+
+        // A lesson studied again is still in the plan once one of them goes.
+        val (daily, dailyRows) = daily()
+        val twice = dailyRows.repeat(daily, 3, Item.NEW, RepeatWay.WITH_NEXT)!!
+        assertTrue(Repeats.removeOptions(daily, twice, 5, d(11, 5)).first { it.item == Item.NEW }.elsewhere)
     }
 
     @Test
     fun lessonsMovingPastAnExtraReviewKeepTheTableInOrder() {
         val (plan, built) = plan()
         val at = 3
-        val rows = built.take(at + 1) + Repeats.apply(plan, built, at, Item.MINOR, RepeatWay.EXTRA_DAY, built[at].localDate)!!
+        val rows = built.repeat(plan, at, Item.MINOR, RepeatWay.NEXT_DAY)!!
         // Sunday's lesson was not memorized: «ترحيل» on Tuesday moves it there, past Monday's extra review.
         val main = rows.filter { it.hasMain(plan) }
         val first = main.indexOfFirst { it.idx == at }

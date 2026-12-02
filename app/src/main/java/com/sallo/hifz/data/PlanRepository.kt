@@ -69,8 +69,10 @@ class PlanRepository(private val db: AppDatabase, private val onChanged: () -> U
         onChanged()
     }
 
-    suspend fun updateSession(session: SessionEntity) {
-        dao.updateSessions(listOf(session))
+    suspend fun updateSession(session: SessionEntity) = updateSessions(listOf(session))
+
+    suspend fun updateSessions(sessions: List<SessionEntity>) {
+        dao.updateSessions(sessions)
         onChanged()
     }
 
@@ -141,23 +143,26 @@ class PlanRepository(private val db: AppDatabase, private val onChanged: () -> U
     }
 
     /**
-     * «إعادة»: [edited] (the row as the sheet left it) is saved, and its [item] is studied again by
-     * [way]. The item itself was recited, so it counts as done, with its grade and mistakes; a lesson
-     * left open would be a missed lesson, and «ترحيل» would move the lessons a second time. Returns the
-     * rows as they were, for «تراجع», or null when [way] does not fit.
+     * «إعادة»: [recited] (the row as the sheet left it) is saved, and its [item] is studied again by
+     * [way] ([day]: the day picked). The item itself was recited, so it counts as done, with its grade
+     * and mistakes; a lesson left open would be a missed lesson, and «ترحيل» would move the lessons a
+     * second time. Returns the rows as they were, for «تراجع», or null when [way] does not fit.
      */
-    suspend fun repeat(plan: PlanEntity, recited: SessionEntity, item: Item, way: RepeatWay, today: LocalDate): List<SessionEntity>? {
+    suspend fun repeat(
+        plan: PlanEntity,
+        recited: SessionEntity,
+        item: Item,
+        way: RepeatWay,
+        today: LocalDate,
+        day: LocalDate? = null,
+    ): List<SessionEntity>? {
         val edited = recited.withDone(item, true)
         val before = dao.sessions(plan.id)
         val at = before.indexOfFirst { it.id == edited.id }
         if (at < 0) return null
         val rows = before.toMutableList().apply { set(at, edited) }
-        val after = Repeats.apply(plan, rows, at, item, way, today) ?: return null
-        db.withTransaction {
-            dao.updateSessions(listOf(edited))
-            dao.deleteSessionsFrom(plan.id, edited.idx + 1)
-            dao.insertSessions(after)
-        }
+        val after = Repeats.apply(plan, rows, at, item, way, today, day) ?: return null
+        db.withTransaction { saveRows(plan.id, before, after) }
         onChanged()
         return before
     }
@@ -177,7 +182,7 @@ class PlanRepository(private val db: AppDatabase, private val onChanged: () -> U
         return before
     }
 
-    /** «احذف من اليوم»: [item] goes from today's session [edited]; the sessions after it stay. Returns the rows as they were. */
+    /** «احذف»: [item] goes from the session [edited]; the sessions after it stay. Returns the rows as they were. */
     suspend fun remove(plan: PlanEntity, edited: SessionEntity, item: Item, today: LocalDate): List<SessionEntity>? {
         val before = dao.sessions(plan.id)
         val at = before.indexOfFirst { it.id == edited.id }

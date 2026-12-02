@@ -98,6 +98,24 @@ class CalendarStatsTest {
     }
 
     @Test
+    fun aDayWithTwoLessonsKeepsTheStreakWhileOneIsLeft() {
+        val daily = StudyCalendar(ScheduleMode.INTERVAL, emptySet(), 1)
+        // Today has the next lesson and yesterday's studied again («إعادة» with the next one).
+        val rows = listOf(
+            StatRow(d(11, 1), 1..5, true),
+            StatRow(d(11, 2), 6..10, true),
+            StatRow(d(11, 3), 11..15, false),
+            StatRow(d(11, 3), 6..10, true),
+        )
+        assertEquals(3, Stats.compute(rows, d(11, 3), daily).currentStreak)
+        assertEquals(3, Stats.compute(listOf(rows[0], rows[1], rows[3], rows[2]), d(11, 3), daily).currentStreak)
+        // Neither done yet: the days before still count.
+        assertEquals(2, Stats.compute(rows.map { if (it.date == d(11, 3)) it.copy(done = false) else it }, d(11, 3), daily).currentStreak)
+        // Tomorrow the one left open breaks it: only the session after it counts.
+        assertEquals(1, Stats.compute(rows, d(11, 4), daily).currentStreak)
+    }
+
+    @Test
     fun paperStyleDateText() {
         assertEquals("1‏/‏11", DateText.short(d(11, 1)))
         assertEquals("الأحد", DateText.weekday(d(11, 1)))

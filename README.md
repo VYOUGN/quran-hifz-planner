@@ -35,9 +35,9 @@ An Android app that turns a Quran memorization plan into a day-by-day table: the
 - Cards and table views, ticks, grades, notes, and mistake and alert counters for every recitation.
 - Change a session's lesson or review by picking the surah and ayahs it runs from and to; its page numbers follow.
 - Missed lessons: move them forward automatically, catch up, or mark them done.
-- Too many mistakes? Repeat the lesson, the minor review or the major review. In the next session, a lesson or a major review takes the next one's place and every later one moves one session on, while a minor review is added to the next one. Or repeat it on a free day before its next session.
-- Move any lesson, minor review or major review earlier or later: only to the day just before or after, or by the plan, which then moves a session with it.
-- Take today's lesson or review out of today's session; the sessions after it stay as they are.
+- Too many mistakes? Repeat the lesson, the minor review or the major review: on the next day, alongside the next one, in place of the next one (the plan then moves a session later), or on a day you pick, alongside that day's session or in place of its lesson or review.
+- Move any lesson, minor review or major review earlier or later: only to the day just before or after, or by the plan. Earlier joins the lesson or review before it, later takes the next one's place, and the plan moves a session with it.
+- Delete any lesson or review from any session; the sessions after it stay as they are.
 - Vacations: lessons wait until after them, and they never break a streak.
 - Copy a plan, print the table or save it as PDF, and write sessions to the phone's calendar.
 
@@ -119,9 +119,9 @@ python tools/gen_widget_layouts.py app/src/main/res
 - عرض بالبطاقات أو بالجدول، مع التأشير والتقدير والملاحظات، وعدّاد «أخطاء» و«تنبيهات» لكل تسميع.
 - تعدّل درس الجلسة أو مراجعتها باختيار السورة والآية من وإلى، وتطلع أرقام الصفحات معه.
 - الدروس الفائتة: ترحيل تلقائي، أو تكمّلها من جديد، أو تعوّضها، أو تعلّمها كمنجزة.
-- أخطاؤك كثيرة؟ تقدر تعيد الدرس أو المراجعة الصغرى أو الكبرى. في الجلسة الجاية: الدرس والمراجعة الكبرى ياخذون مكان اللي بعدهم، وكل واحد بعدهم يتأخر جلسة، والمراجعة الصغرى تنضاف للمراجعة الصغرى الجاية. أو تعيدها بجلسة زيادة في يوم فاضي قبل جلستها الجاية.
-- «قدّم» و«أخّر» لكل درس ومراجعة صغرى وكبرى: لليوم اللي قبله أو بعده بس، أو حسب الخطة فتتقدّم الخطة أو تتأخر جلسة.
-- احذف حفظ اليوم أو مراجعته من جلسة اليوم، والجلسات بعدها تبقى على حالها.
+- أخطاؤك كثيرة؟ تقدر تعيد الدرس أو المراجعة الصغرى أو الكبرى: في اليوم اللي بعده، أو مع الجاي، أو بدل الجاي فتتأخر الخطة جلسة، أو في يوم تختاره مع جلسة ذاك اليوم أو بدل حفظه أو مراجعته.
+- «قدّم» و«أخّر» لكل درس ومراجعة صغرى وكبرى: لليوم اللي قبله أو بعده بس، أو حسب الخطة: «قدّم» يحطه مع الدرس أو المراجعة اللي قبله، و«أخّر» مكان اللي بعده، والخطة تتحرك جلسة.
+- احذف أي درس أو مراجعة من أي جلسة، والجلسات بعدها تبقى على حالها.
 - الإجازة: الدروس تتأجل لبعدها، وما تقطع «متتالية».
 - نسخ الخطة، وطباعة الجدول أو حفظه PDF، ونقل الجلسات إلى تقويم الجوال.
 

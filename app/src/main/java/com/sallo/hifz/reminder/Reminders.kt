@@ -182,21 +182,26 @@ object TodayReminder {
         for (plan in app.repository.allPlans()) {
             val s = plan.toSettings()
             val rows = app.repository.getSessions(plan.id)
+            // Today's sessions still open (a day can have two), or the current one in a plan without dates.
             val focus = when {
-                plan.id in ticked && !s.hasDates -> null
+                plan.id in ticked && !s.hasDates -> emptyList()
                 // A review-only day (its own days, or a review studied again on a day of its own) is open while its reviews are.
-                s.hasDates -> rows.firstOrNull { it.localDate == today && if (s.hasSeparateSchedules || !it.hasMain(plan)) it.pending(plan) else !it.mainDone(plan) }
-                else -> rows.firstOrNull { !it.mainDone(plan) }
+                s.hasDates -> rows.filter { it.localDate == today && if (s.hasSeparateSchedules || !it.hasMain(plan)) it.pending(plan) else !it.mainDone(plan) }
+                else -> listOfNotNull(rows.firstOrNull { !it.mainDone(plan) })
             }
             val missed = if (s.hasDates && !followUp) missedCount(plan, rows, today) else 0
-            if (focus == null && missed == 0) continue
+            if (focus.isEmpty() && missed == 0) continue
             if (followUp && !s.hasDates) continue
             val parts = mutableListOf<String>()
-            if (focus != null) parts += (if (s.hasDates) "${PlanText.dayWord(focus, plan)} اليوم: " else "الجلسة الحالية: ") + PlanText.main(focus, plan)
+            if (focus.isNotEmpty()) {
+                val first = focus.firstOrNull { it.hasLesson } ?: focus.first()
+                parts += (if (s.hasDates) "${PlanText.dayWord(first, plan)} اليوم: " else "الجلسة الحالية: ") +
+                    focus.map { PlanText.main(it, plan) }.distinct().joinToString("، ")
+            }
             if (missed > 0) parts += Plurals.missed(missed)
             lines += "${plan.name}: ${parts.joinToString("، ")}"
             if (firstPlan == null) firstPlan = plan.id
-            if (focus != null) open += plan to focus
+            if (focus.isNotEmpty()) open += plan to focus.first()
         }
         val manager = NotificationManagerCompat.from(app)
         if (lines.isEmpty()) {
