@@ -272,18 +272,6 @@ fun SettingsScreen(app: HifzApp, onBack: () -> Unit, onDesigns: () -> Unit = {})
                 }
             }
 
-            Section(rememberVectorPainter(Icons.Default.Refresh), "الترحيل") {
-                SwitchLine(
-                    title = "رحّل الدروس الفائتة تلقائياً",
-                    subtitle = "للخطط الجديدة: كل يوم الدروس اللي فاتتك تنتقل لأول يوم حفظ جاي، حتى لو ما فتحت التطبيق",
-                    checked = prefs.autoCatchUp,
-                ) { on -> app.prefs.update { it.copy(autoCatchUp = on) } }
-                Hint(
-                    "وإذا كان مطفّى، يطلع لك شريط «ترحيل» وتختار: تكمّلها من جديد، أو تعوّضها بجلسة كل يوم لين ترجع لجدولك، " +
-                        "أو تعلّمها كمنجزة. ولكل خطة تغيّره من «تعديل الخطة».",
-                )
-            }
-
             Section(painterResource(R.drawable.ic_palette), "المظهر") {
                 ActionLine(
                     title = "التصاميم والودجت",
@@ -569,7 +557,7 @@ internal fun TimeDialog(title: String, hour: Int, minute: Int, onDismiss: () -> 
 @Composable
 private fun About() {
     val uri = LocalUriHandler.current
-    Text("جدول الحفظ، الإصدار 3.7")
+    Text("جدول الحفظ، الإصدار 3.8")
     Text(
         "بيانات السور والآيات والأجزاء وصفحات مصحف المدينة من مشروع تنزيل، برخصة المشاع الإبداعي CC BY 3.0.",
         style = MaterialTheme.typography.bodySmall,

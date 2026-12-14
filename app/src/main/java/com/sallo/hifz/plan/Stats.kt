@@ -27,7 +27,7 @@ data class PlanStats(
 object Stats {
     /**
      * [calendar] is the plan's study days. With it, a study day that passed with no session at all
-     * (its lessons moved on by «ترحيل» or postponed) breaks a streak, as a missed lesson does.
+     * (its lessons moved on, postponed, or a day left empty) breaks a streak, as a missed lesson does.
      */
     fun compute(rows: List<StatRow>, today: LocalDate, calendar: StudyCalendar? = null): PlanStats {
         val doneRows = rows.filter { it.done }

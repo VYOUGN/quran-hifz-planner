@@ -153,13 +153,15 @@ class MoveOptions(
 
 /**
  * «احذف»: one item taken out of its session. Only that session changes: the sessions after it keep
- * what they have.
+ * what they have. A day left with nothing on it stays, empty («يوم فارغ»).
  */
 class RemoveOptions(
     val item: Item,
     val main: Boolean,
-    /** Nothing would be left of the session, so it goes. */
+    /** Nothing would be left of the session, and another session keeps its day (or there are no dates), so it goes. */
     val sessionGoes: Boolean,
+    /** Nothing would be left of the session, and its day stays, empty. */
+    val leavesEmpty: Boolean,
     /** Another session has the same passage, so it is still studied in the plan. */
     val elsewhere: Boolean,
 ) {
@@ -253,7 +255,11 @@ object Repeats {
         val row = rows.getOrNull(at) ?: return emptyList()
         val c = Repeat(plan, rows, at, today)
         return listOf(Item.NEW, Item.MINOR, Item.MAJOR).filter { c.recites(it, row) }
-            .map { RemoveOptions(it, it == c.main, sessionGoes = c.removed(it) == null, elsewhere = c.elsewhere(it)) }
+            .map { item ->
+                val left = c.removed(item)
+                val goes = c.goes(left, rows, at)
+                RemoveOptions(item, item == c.main, sessionGoes = goes, leavesEmpty = !goes && !c.keeps(left), elsewhere = c.elsewhere(item))
+            }
     }
 
     /** The whole table, renumbered, after [item] is taken out of row [at]; null when it cannot. */
@@ -261,7 +267,7 @@ object Repeats {
         if (removeOptions(plan, rows, at, today).none { it.item == item }) return null
         val c = Repeat(plan, rows, at, today)
         val left = c.removed(item)
-        val out = rows.toMutableList().apply { if (left == null) removeAt(at) else set(at, left) }
+        val out = rows.toMutableList().apply { if (c.goes(left, rows, at)) removeAt(at) else set(at, left) }
         val base = rows.first().idx
         return out.mapIndexed { i, r -> r.copy(idx = base + i) }
     }
@@ -269,7 +275,7 @@ object Repeats {
 
 /**
  * The plan's rows after the ones with its main item take [dates] (one per such row, in order), for
- * «ترحيل», «إجازة» and «تأجيل» when every track keeps the plan's days. A review studied again on a day
+ * «إجازة» and «تأجيل» when every track keeps the plan's days. A review studied again on a day
  * of its own («إعادة») keeps that day, out of any vacation, and the rows are put back in date order
  * around it. Rows are renumbered from the first one.
  */
@@ -279,13 +285,28 @@ fun withMainDates(plan: PlanEntity, rows: List<SessionEntity>, dates: List<Local
     val dated = rows.map { r ->
         when {
             r.hasMain(plan) -> dates.getOrNull(k++)?.let { r.copy(date = it.toEpochDay()) } ?: r
-            !r.hasProgress() && calendar.vacationOn(r.localDate) != null ->
+            !r.hasProgress() && !r.isEmptyDay(plan) && calendar.vacationOn(r.localDate) != null ->
                 r.copy(date = outOfVacation(calendar, maxOf(r.localDate, today)).toEpochDay())
             else -> r
         }
     }
+    // An empty day («يوم فارغ») goes when a vacation or a session of the plan takes its day.
+    val kept = dated.filterNot { r ->
+        r.isEmptyDay(plan) && !r.hasProgress() &&
+            (calendar.vacationOn(r.localDate) != null || dated.any { it.date == r.date && !it.isEmptyDay(plan) })
+    }
     val base = rows.firstOrNull()?.idx ?: 0
-    return dated.sortedBy { it.date }.mapIndexed { i, r -> r.copy(idx = base + i) }
+    return kept.sortedBy { it.date }.mapIndexed { i, r -> r.copy(idx = base + i) }
+}
+
+/** [rows] with an empty day («يوم فارغ») on each of [dates] that no session is left on, renumbered. */
+internal fun withEmptyDays(planId: Long, rows: List<SessionEntity>, dates: Collection<Long>): List<SessionEntity> {
+    val missing = dates.filter { d -> rows.none { it.date == d } }.distinct()
+    if (missing.isEmpty()) return rows
+    val empty = missing.map { SessionEntity(planId = planId, idx = 0, date = it, lessonStart = -1, lessonEnd = -1, minorRanges = "", tracks = 0) }
+    val base = rows.firstOrNull()?.idx ?: 0
+    // Stable: an empty day goes after the rows of an earlier day and before those of a later one.
+    return (rows + empty).sortedBy { it.date }.mapIndexed { i, r -> r.copy(idx = base + i) }
 }
 
 /** [day], or the first day after it that is not in a vacation. */
@@ -496,11 +517,18 @@ private class Repeat(val plan: PlanEntity, val rows: List<SessionEntity>, val at
 
     // ---------- «احذف» ----------
 
+    /** This row without [item], its day off for it, with whatever is left on it (maybe nothing). */
+    fun removed(item: Item): SessionEntity = row.without(item, withMinor = false)
+
+    /** Something is left on [r]: a lesson or review to recite, or something recorded or written. */
+    fun keeps(r: SessionEntity): Boolean = listOf(Item.NEW, Item.MINOR, Item.MAJOR).any { recites(it, r) } || r.hasProgress()
+
     /**
-     * This row without [item], its day off for it; null when nothing is left to do or written on it
-     * (then the session goes).
+     * Whether [r], at [i] of [list], goes once nothing is left on it. A day of the plan stays, empty
+     * («يوم فارغ»), unless another session keeps that day; without dates there is no day to keep.
      */
-    fun removed(item: Item): SessionEntity? = row.without(item, withMinor = false)
+    fun goes(r: SessionEntity, list: List<SessionEntity>, i: Int): Boolean =
+        !keeps(r) && (!s.hasDates || list.indices.any { it != i && list[it].date == r.date })
 
     /** Another session has this row's [item] too (a lesson studied again). */
     fun elsewhere(item: Item): Boolean = rows.indices.any { it != at && same(item, rows[it]) }
@@ -510,12 +538,9 @@ private class Repeat(val plan: PlanEntity, val rows: List<SessionEntity>, val at
     /** The rows from this one on that are sessions of [item]. */
     private fun slotsFromHere(item: Item): List<Int> = rows.indices.filter { it >= at && isSession(item, rows[it]) }
 
-    /** This row without [item] and its day for it; null when nothing would be left of the session. */
-    private fun SessionEntity.without(item: Item, withMinor: Boolean): SessionEntity? {
-        val left = withoutPart(item, withMinor).let { if (item == Item.MAJOR) it.copy(tracks = it.tracks and Tracks.MAJOR.inv()) else it }
-        val keeps = listOf(Item.NEW, Item.MINOR, Item.MAJOR).any { recites(it, left) } || left.hasProgress()
-        return left.takeIf { keeps }
-    }
+    /** This row without [item] and its day for it. */
+    private fun SessionEntity.without(item: Item, withMinor: Boolean): SessionEntity =
+        withoutPart(item, withMinor).let { if (item == Item.MAJOR) it.copy(tracks = it.tracks and Tracks.MAJOR.inv()) else it }
 
     /**
      * Where the plan's sessions of [item] go on after its last one, or null when they just stop: a
@@ -598,7 +623,7 @@ private class Repeat(val plan: PlanEntity, val rows: List<SessionEntity>, val at
     fun movedToDay(item: Item, day: LocalDate): List<SessionEntity> {
         val out = rows.toMutableList()
         val left = row.without(item, withMinor = false)
-        if (left == null) out.removeAt(at) else out[at] = left
+        if (goes(left, out, at)) out.removeAt(at) else out[at] = left
         place(out, item, row, day, withMinor = false)
         return out
     }
@@ -615,7 +640,7 @@ private class Repeat(val plan: PlanEntity, val rows: List<SessionEntity>, val at
         val last = rows[slots.last()]
         tailDay(item, last)?.let { addTail(out, item, last, it, withMinor) }
         val left = row.without(item, withMinor)
-        if (left == null) out.removeAt(at) else out[at] = left
+        if (goes(left, out, at)) out.removeAt(at) else out[at] = left
         return out
     }
 

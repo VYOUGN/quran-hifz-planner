@@ -32,6 +32,7 @@ import com.sallo.hifz.design.AppDesign
 import com.sallo.hifz.design.PhoneDesigns
 import com.sallo.hifz.design.WidgetColors
 import com.sallo.hifz.design.WidgetLook
+import com.sallo.hifz.data.isEmptyDay
 import com.sallo.hifz.data.planStats
 import com.sallo.hifz.plan.PlanStats
 import com.sallo.hifz.plan.StatRow
@@ -50,7 +51,11 @@ internal class Glance(val plan: PlanEntity, val rows: List<SessionEntity>, val t
 
     /** Today's rows (a day can have two sessions), or the current one in a plan without dates. */
     val todays: List<SessionEntity> =
-        if (settings.hasDates) rows.filter { it.localDate == today } else listOfNotNull(rows.firstOrNull { !it.mainDone(plan) })
+        if (settings.hasDates) {
+            rows.filter { it.localDate == today && !it.isEmptyDay(plan) }
+        } else {
+            listOfNotNull(rows.firstOrNull { !it.mainDone(plan) })
+        }
 
     /** Today's first row still to do, or its first. */
     val focus: SessionEntity? = todays.firstOrNull { it.pending(plan) } ?: todays.firstOrNull()
@@ -124,8 +129,11 @@ internal class Glance(val plan: PlanEntity, val rows: List<SessionEntity>, val t
         val start = today.minusDays((today.dayOfWeek.value % 7).toLong())
         return (0..6).map { i ->
             val day = start.plusDays(i.toLong())
-            val on = if (settings.hasDates) rows.filter { it.localDate == day } else emptyList()
+            val all = if (settings.hasDates) rows.filter { it.localDate == day } else emptyList()
+            val on = all.filterNot { it.isEmptyDay(plan) }
             day to when {
+                // A day kept empty: nothing was recited on it.
+                on.isEmpty() && all.isNotEmpty() && day < today -> DayMark.MISSED
                 on.isEmpty() -> DayMark.NONE
                 on.none { it.pending(plan) } -> DayMark.DONE
                 day < today -> DayMark.MISSED

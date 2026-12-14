@@ -176,6 +176,7 @@ fun RowSheet(
                 )
                 if (showHijri && row.hasDate) Hint(Hijri.of(row.date).long)
             }
+            if (row.empty) Hint("يوم فارغ: اللي كان فيه انتقل أو انحذف، واليوم باقي في الجدول.")
             row.items.filterNot { it.offDay }.forEach { item ->
                 ItemEditor(
                     item = item.item,
@@ -239,13 +240,15 @@ fun RowSheet(
                 val cannot = hard.filter { !it.possible } + if (possible.isEmpty()) repeats.take(1) else emptyList()
                 cannot.filterNot { it.repeated }.distinct().forEach { Hint("إعادة ${it.noun}: ${it.blocked}") }
             }
+            // An empty day has nothing to postpone.
+            val canPostpone = row.hasDate && !row.empty
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (row.hasDate) {
+                if (canPostpone) {
                     OutlinedButton(onClick = { postponing = true }, modifier = Modifier.weight(1f)) { Text("تأجيل") }
                 }
                 Button(onClick = { onSave(result()) }, modifier = Modifier.weight(1f)) { Text("حفظ") }
             }
-            if (row.hasDate) {
+            if (canPostpone) {
                 Hint(
                     if (extraSession) {
                         "التأجيل ينقل هذي الجلسة بس للتاريخ اللي تختاره."
@@ -637,6 +640,7 @@ private fun RemoveDialog(option: RemoveOptions, today: Boolean, onDismiss: () ->
                     },
                 )
                 if (o.sessionGoes) Hint("ما يبقى شي في $session، فتنحذف.")
+                if (o.leavesEmpty) Hint("ما يبقى شي في $session، فيبقى اليوم فاضي في الجدول.")
                 Hint(if (o.feminine) "اللي سجّلته عليها ينحذف معها، وتقدر تتراجع." else "اللي سجّلته عليه ينحذف معه، وتقدر تتراجع.")
             }
         },

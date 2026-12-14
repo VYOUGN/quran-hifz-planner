@@ -66,7 +66,6 @@ import com.sallo.hifz.plan.GradeScale
 import com.sallo.hifz.HifzApp
 import com.sallo.hifz.data.Item
 import com.sallo.hifz.data.SessionEntity
-import com.sallo.hifz.data.catchUpOptions
 import com.sallo.hifz.data.hasMain
 import java.time.LocalDate
 import com.sallo.hifz.R
@@ -92,7 +91,6 @@ fun PlanTableScreen(
     var openRow by remember { mutableStateOf<Int?>(null) }
     var showStats by remember { mutableStateOf(false) }
     var showCalendar by remember { mutableStateOf(false) }
-    var catchingUp by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var showVacation by remember { mutableStateOf(false) }
     var showShare by remember { mutableStateOf(false) }
@@ -138,7 +136,6 @@ fun PlanTableScreen(
     }
     val openRowAt: (Int) -> Unit = remember { { openRow = it } }
     val openStats: () -> Unit = remember { { showStats = true } }
-    val openCatchUp: () -> Unit = remember { { catchingUp = true } }
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
@@ -244,9 +241,9 @@ fun PlanTableScreen(
                     ViewSwitch(state.cardsView, vm::setCardsView)
                     Box(Modifier.weight(1f)) {
                         if (state.cardsView) {
-                            CardsView(state, toggle, openRowAt, openStats, openCatchUp)
+                            CardsView(state, toggle, openRowAt, openStats)
                         } else {
-                            GridView(state, toggle, openRowAt, openStats, openCatchUp)
+                            GridView(state, toggle, openRowAt, openStats)
                         }
                     }
                 }
@@ -324,25 +321,6 @@ fun PlanTableScreen(
     if (showShare) ShareSheet(state) { showShare = false }
     if (showCertificate) CertificateSheet(app, state, certificateFor) { showCertificate = false }
     if (showCalendar) CalendarSheet(app, planId, state.rows.size) { showCalendar = false }
-    if (catchingUp) {
-        val plan = state.plan
-        val options = remember(state.rows) { plan?.let { catchUpOptions(it, state.rows.map { r -> r.session }, LocalDate.now()) } }
-        if (plan == null || options == null) {
-            // Nothing missed (any more).
-            LaunchedEffect(Unit) { catchingUp = false }
-        } else {
-            CatchUpSheet(
-                plan = plan,
-                options = options,
-                separateDays = state.settings?.hasSeparateSchedules == true,
-                onApply = { method, start ->
-                    catchingUp = false
-                    vm.catchUp(method, start)
-                },
-                onDismiss = { catchingUp = false },
-            )
-        }
-    }
 }
 
 /** Fires a celebration when a session is completed, and a bigger one at each quarter of the plan. */

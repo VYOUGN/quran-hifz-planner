@@ -191,7 +191,7 @@ fun CalendarSheet(app: HifzApp, planId: Long, sessions: Int, onDismiss: () -> Un
         ) {
             Text("نقل الجدول إلى التقويم", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             Hint(
-                "كل جلسة من ${Plurals.sessions(sessions)} تصير موعد في تقويم جوالك. ولما تحط ✓ أو ترحّل أو تأجّل " +
+                "كل جلسة من ${Plurals.sessions(sessions)} تصير موعد في تقويم جوالك. ولما تحط ✓ أو تأجّل أو تحرّك " +
                     "أو تعدّل الخطة، يتحدّث التقويم تلقائياً.",
             )
             if (link != null) {

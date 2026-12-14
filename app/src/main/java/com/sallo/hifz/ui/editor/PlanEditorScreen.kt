@@ -92,7 +92,6 @@ import com.sallo.hifz.common.PlanText
 import com.sallo.hifz.common.Plurals
 import com.sallo.hifz.data.Item
 import com.sallo.hifz.dates.DateText
-import com.sallo.hifz.plan.BehindPolicy
 import com.sallo.hifz.plan.GradeScale
 import com.sallo.hifz.plan.MajorMode
 import com.sallo.hifz.plan.MinorMode
@@ -122,7 +121,7 @@ private typealias Update = ((PlanSettings) -> PlanSettings) -> Unit
 @Composable
 fun PlanEditorScreen(app: HifzApp, planId: Long?, onSaved: (Long) -> Unit, onBack: () -> Unit, copyFrom: Long? = null) {
     val vm: EditorViewModel = viewModel(
-        factory = viewModelFactory { initializer { EditorViewModel(app.repository, planId, app.prefs.values.value.autoCatchUp, copyFrom) } },
+        factory = viewModelFactory { initializer { EditorViewModel(app.repository, planId, copyFrom) } },
     )
     val state by vm.ui.collectAsStateWithLifecycle()
     val s = state.settings
@@ -578,11 +577,6 @@ private fun everyWord(m: ScheduleMode, n: Int): String {
     }
 }
 
-private fun behindLabel(b: BehindPolicy): String = when (b) {
-    BehindPolicy.ASK -> "نبهني وأختار بنفسي"
-    BehindPolicy.AUTO -> "رحّلها تلقائياً"
-}
-
 @Composable
 private fun DatePill(date: LocalDate, onPick: (LocalDate) -> Unit) {
     var open by remember { mutableStateOf(false) }
@@ -645,24 +639,6 @@ private fun ScheduleControls(s: PlanSettings, continuing: Boolean, update: Updat
         }
         LabeledRow(if (continuing) "أول جلسة جديدة" else "البداية") {
             DatePill(s.startDate) { d -> update { it.copy(startDate = d) } }
-        }
-        if (s.hasDates) {
-            LabeledRow("إذا تأخرت") {
-                DropdownPill(
-                    text = behindLabel(s.behind),
-                    options = BehindPolicy.entries,
-                    label = ::behindLabel,
-                    selected = s.behind,
-                    onSelect = { b -> update { it.copy(behind = b) } },
-                )
-            }
-            Hint(
-                if (s.behind == BehindPolicy.AUTO) {
-                    "كل يوم الدروس اللي فاتتك تنتقل لأول يوم حفظ جاي واللي بعدها يتأخر معها، حتى لو ما فتحت التطبيق."
-                } else {
-                    "يطلع لك شريط فيه الدروس الفائتة، وتختار: تكمّلها من جديد، أو تعوّضها بجلسة كل يوم، أو تعلّمها كمنجزة."
-                },
-            )
         }
     }
 }

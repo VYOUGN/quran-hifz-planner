@@ -8,6 +8,9 @@ import com.sallo.hifz.data.RepeatWay
 import com.sallo.hifz.data.Repeats
 import com.sallo.hifz.data.SessionEntity
 import com.sallo.hifz.data.hasMain
+import com.sallo.hifz.data.isEmptyDay
+import com.sallo.hifz.data.planFacts
+import com.sallo.hifz.data.withEmptyDays
 import com.sallo.hifz.data.toEntity
 import com.sallo.hifz.data.toSettings
 import com.sallo.hifz.data.withMainDates
@@ -422,13 +425,16 @@ class RepeatTest {
         assertEquals(rows.last().localDate, day.finishBefore)
         assertEquals(plan.toSettings().calendar.next(rows.last().localDate), day.finishAfter)
         val planned = rows.move(plan, at, Item.NEW, earlier = false, MoveWay.PLAN)!!
-        // Sunday had nothing else to do, so it goes; a session is added at the end.
-        assertEquals(rows.size, planned.size)
+        // Sunday had nothing else to do: it stays, empty; a session is added at the end.
+        assertEquals(rows.size + 1, planned.size)
         assertEquals(planned.indices.toList(), planned.map { it.idx })
-        assertEquals(rows[at + 1].localDate, planned[at].localDate)
-        assertEquals(rows[at].lesson, planned[at].lesson)
-        assertEquals(rows[at].minorRanges, planned[at].minorRanges)
-        for (k in at + 1 until rows.size - 1) assertEquals(rows[k].lesson, planned[k].lesson)
+        assertEquals(rows[at].localDate, planned[at].localDate)
+        assertTrue(planned[at].isEmptyDay(plan))
+        assertEquals(rows[at].id, planned[at].id)
+        assertEquals(rows[at + 1].localDate, planned[at + 1].localDate)
+        assertEquals(rows[at].lesson, planned[at + 1].lesson)
+        assertEquals(rows[at].minorRanges, planned[at + 1].minorRanges)
+        for (k in at + 1 until rows.size - 1) assertEquals(rows[k].lesson, planned[k + 1].lesson)
         assertEquals(rows.last().lesson, planned.last().lesson)
         assertEquals(day.finishAfter, planned.last().localDate)
 
@@ -596,12 +602,15 @@ class RepeatTest {
         assertEquals(rows[6].minorRanges, future[6].minorRanges)
         assertNotNull(Repeats.remove(plan, rows, 1, Item.MINOR, today))
 
-        // The first session has only its lesson: taking it out takes the session away.
+        // The first session has only its lesson: taking it out leaves its day, empty.
         val single = Repeats.removeOptions(plan, built, 0, d(11, 1)).single()
-        assertTrue(single.sessionGoes)
-        val gone = Repeats.remove(plan, built, 0, Item.NEW, d(11, 1))!!
-        assertEquals(built.size - 1, gone.size)
-        assertEquals(built[1].copy(idx = 0), gone[0])
+        assertFalse(single.sessionGoes)
+        assertTrue(single.leavesEmpty)
+        val emptied = Repeats.remove(plan, built, 0, Item.NEW, d(11, 1))!!
+        assertEquals(built.size, emptied.size)
+        assertEquals(d(11, 1), emptied[0].localDate)
+        assertTrue(emptied[0].isEmptyDay(plan))
+        for (k in 1 until built.size) assertEquals(built[k], emptied[k])
 
         // A lesson studied again is still in the plan once one of them goes.
         val (daily, dailyRows) = daily()
@@ -633,5 +642,67 @@ class RepeatTest {
         val out2 = withMainDates(off, rows, main.map { it.localDate }, d(11, 8))
         assertEquals(d(11, 10), out2.single { !it.hasLesson }.localDate)
         assertEquals(out2.sortedBy { it.date }, out2)
+    }
+
+    @Test
+    fun aDayLeftWithNothingStaysEmptyUnlessAnotherSessionKeepsIt() {
+        // The user's case: Saturday's lesson moved on by the plan, on a day with nothing else.
+        val (plan, rows) = plan(PlanSettings(startDate = d(11, 1), scheduleMode = ScheduleMode.INTERVAL, every = 1, includeMinor = false))
+        val at = 4 // Thursday 5 November, a lesson and a major review not written
+        val moved = rows.move(plan, at, Item.NEW, earlier = false, MoveWay.PLAN, today = d(11, 5))!!
+        assertEquals(rows.size + 1, moved.size)
+        assertEquals(d(11, 5), moved[at].localDate)
+        assertTrue(moved[at].isEmptyDay(plan))
+        assertEquals(rows[at].lesson, moved[at + 1].lesson)
+        // Only to the next day: the same.
+        val alone = rows.move(plan, at, Item.NEW, earlier = false, MoveWay.DAY, today = d(11, 5))!!
+        assertTrue(alone[at].isEmptyDay(plan))
+        assertEquals(d(11, 6), alone[at + 1].localDate)
+        assertEquals(2, alone.count { it.localDate == d(11, 6) })
+
+        // An empty day is no session: the calendar of days does not count it, nor are its lessons missed.
+        val facts = planFacts(plan, moved)
+        assertTrue(facts.days.none { it.date == d(11, 5) })
+
+        // A lesson studied again on a day that has its own: taking the copy out takes that session away.
+        val twice = rows.repeat(plan, 3, Item.NEW, RepeatWay.WITH_NEXT)!!
+        assertEquals(2, twice.count { it.localDate == d(11, 5) })
+        val copy = twice.indexOfLast { it.localDate == d(11, 5) }
+        val option = Repeats.removeOptions(plan, twice, copy, d(11, 4)).single { it.item == Item.NEW }
+        assertTrue(option.sessionGoes)
+        assertEquals(rows.size, Repeats.remove(plan, twice, copy, Item.NEW, d(11, 4))!!.size)
+
+        // Without dates there is no day to keep.
+        val (undated, undatedRows) = plan(PlanSettings(startDate = d(11, 1), scheduleMode = ScheduleMode.ANYTIME, includeMinor = false))
+        assertTrue(Repeats.removeOptions(undated, undatedRows, 0, d(11, 1)).single { it.item == Item.NEW }.sessionGoes)
+    }
+
+    @Test
+    fun anEmptyDayGivesWayToAVacationOrASession() {
+        val (plan, rows) = plan(PlanSettings(startDate = d(11, 1), scheduleMode = ScheduleMode.INTERVAL, every = 1, includeMinor = false))
+        val emptied = Repeats.remove(plan, rows, 4, Item.NEW, d(11, 5))!!
+        assertTrue(emptied[4].isEmptyDay(plan))
+        val main = emptied.filter { it.hasMain(plan) }
+        // A vacation over it takes the day.
+        val off = plan.copy(vacations = Vacation.encode(listOf(Vacation(d(11, 5), d(11, 5)))))
+        assertTrue(withMainDates(off, emptied, main.map { it.localDate }, d(11, 3)).none { it.localDate == d(11, 5) })
+        // A lesson moved onto it fills it: the empty row goes.
+        val dates = main.map { it.localDate }.toMutableList().apply { set(3, d(11, 5)) }
+        val filled = withMainDates(plan, emptied, dates, d(11, 3))
+        assertEquals(1, filled.count { it.localDate == d(11, 5) })
+        assertFalse(filled.single { it.localDate == d(11, 5) }.isEmptyDay(plan))
+        // Otherwise it keeps its day.
+        assertTrue(withMainDates(plan, emptied, main.map { it.localDate }, d(11, 3)).single { it.localDate == d(11, 5) }.isEmptyDay(plan))
+
+        // «تأجيل» leaves the days it moves from, empty, when nothing else is there.
+        val postponed = rows.filterNot { it.localDate == d(11, 2) || it.localDate == d(11, 3) }.mapIndexed { i, r -> r.copy(idx = i) }
+        val days = listOf(d(11, 1), d(11, 2), d(11, 3)).map { it.toEpochDay() }
+        val kept = withEmptyDays(1, postponed, days)
+        assertEquals(rows.size, kept.size)
+        assertEquals(kept.indices.toList(), kept.map { it.idx })
+        assertEquals(kept.sortedBy { it.date }, kept)
+        assertFalse(kept[0].isEmptyDay(plan))
+        assertTrue(kept[1].isEmptyDay(plan) && kept[2].isEmptyDay(plan))
+        assertEquals(kept, withEmptyDays(1, kept, days))
     }
 }

@@ -35,7 +35,6 @@ import com.sallo.hifz.plan.Stats
 import com.sallo.hifz.quran.RangeFormatter
 import com.sallo.hifz.quran.RangeParser
 import com.sallo.hifz.quran.Ranges
-import com.sallo.hifz.plan.CatchUp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -91,9 +90,11 @@ data class RowUi(
     val mainDone: Boolean,
     val allDone: Boolean,
     val doneFraction: Float,
+    /** Nothing on it to recite («يوم فارغ»): what it had was moved on or deleted, and the day stays. */
+    val empty: Boolean = false,
 ) {
     fun item(i: Item): ItemUi? = items.firstOrNull { it.item == i }
-    val missed: Boolean get() = hasDate && isPast && !mainDone
+    val missed: Boolean get() = hasDate && isPast && !mainDone && !empty
 }
 
 /** A line of the cards view's timeline: a week header or a session. */
@@ -124,6 +125,8 @@ data class TableState(
     val entries: List<TimelineEntry> = emptyList(),
     /** Rows whose main item (or, on a review-only day, every review) is done. */
     val doneRows: Int = 0,
+    /** Rows with something to recite: every row but the empty days. */
+    val sessions: Int = 0,
     val stats: PlanStats? = null,
     /** Average grade of the main track, in the plan's grading system. */
     val averageGrade: GradeLevel? = null,
@@ -169,20 +172,6 @@ class TableViewModel(private val app: HifzApp, planId: Long) : ViewModel() {
 
     /** Changes that can be taken back from the snackbar. */
     val undo: SharedFlow<Undoable> = _undo.asSharedFlow()
-
-    /** «ترحيل»: puts the missed lessons back by [method] ([start]: where «كمّلها من جديد» starts). */
-    fun catchUp(method: CatchUp, start: LocalDate?) {
-        val plan = state.value.plan ?: return
-        viewModelScope.launch {
-            val before = repo.catchUp(plan, method, LocalDate.now(), start) ?: return@launch
-            val message = when (method) {
-                CatchUp.SHIFT -> "رحّلنا الدروس الفائتة"
-                CatchUp.DAILY -> "صارت جلسة كل يوم لين ترجع لجدولك"
-                CatchUp.MARK_DONE -> "تعلّمت الدروس كمنجزة"
-            }
-            _undo.emit(Undoable(message, plan.id, before))
-        }
-    }
 
     /** «إعادة»: saves [edited] and studies the item of [option] again by [way] ([day]: the day picked). */
     fun repeat(edited: SessionEntity, option: RepeatOptions, way: RepeatWay, day: LocalDate?) {
@@ -236,7 +225,11 @@ class TableViewModel(private val app: HifzApp, planId: Long) : ViewModel() {
                 edited.localDate == LocalDate.now() -> "جلسة اليوم"
                 else -> "جلسة ${DateText.withWeekday(edited.localDate)}"
             }
-            val message = if (option.sessionGoes) "حذفنا $session" else "شلنا ${option.noun} من $session"
+            val message = when {
+                option.sessionGoes -> "حذفنا $session"
+                option.leavesEmpty -> "شلنا ${option.noun} من $session، وبقى اليوم فاضي"
+                else -> "شلنا ${option.noun} من $session"
+            }
             _undo.emit(Undoable(message, plan.id, before))
         }
     }
@@ -275,7 +268,8 @@ class TableViewModel(private val app: HifzApp, planId: Long) : ViewModel() {
             description = PlanText.describe(s),
             rows = rows,
             entries = timeline(rows),
-            doneRows = rows.count { it.mainDone },
+            doneRows = rows.count { it.mainDone && !it.empty },
+            sessions = rows.count { !it.empty },
             stats = stats,
             averageGrade = GradeScale.average(sessions.map { it.score(mainItem) })?.let { s.gradeScale.levelOf(it) },
             missed = missed,
@@ -293,7 +287,8 @@ class TableViewModel(private val app: HifzApp, planId: Long) : ViewModel() {
         val first = rows.first().date
         val byWeek = rows.groupBy { (ChronoUnit.DAYS.between(first, it.date) / 7).toInt() + 1 }
         return byWeek.flatMap { (week, list) ->
-            listOf(WeekEntry(week, list.count { it.mainDone }, list.size)) + list.map { SessionEntry(it) }
+            val counted = list.filterNot { it.empty }
+            listOf(WeekEntry(week, counted.count { it.mainDone }, counted.size)) + list.map { SessionEntry(it) }
         }
     }
 }
@@ -378,6 +373,7 @@ internal fun buildRows(plan: PlanEntity, sessions: List<SessionEntity>, today: L
             mainDone = if (se.hasMain(plan)) se.mainDone(plan) else allDone,
             allDone = allDone,
             doneFraction = if (active.isEmpty()) 0f else doneCount.toFloat() / active.size,
+            empty = active.isEmpty(),
         )
     }
 }
@@ -387,9 +383,10 @@ internal fun buildRows(plan: PlanEntity, sessions: List<SessionEntity>, today: L
  * do; without dates, the first session not done.
  */
 internal fun focusOf(rows: List<RowUi>, hasDates: Boolean): Int? = if (hasDates) {
-    rows.indexOfFirst { it.isToday && !it.allDone }.takeIf { it >= 0 }
-        ?: rows.indexOfFirst { it.isToday }.takeIf { it >= 0 }
-        ?: rows.indexOfFirst { !it.isPast && !it.allDone }.takeIf { it >= 0 }
+    // An empty day has nothing to show.
+    rows.indexOfFirst { it.isToday && !it.empty && !it.allDone }.takeIf { it >= 0 }
+        ?: rows.indexOfFirst { it.isToday && !it.empty }.takeIf { it >= 0 }
+        ?: rows.indexOfFirst { !it.isPast && !it.empty && !it.allDone }.takeIf { it >= 0 }
 } else {
     rows.indexOfFirst { !it.mainDone }.takeIf { it >= 0 }
 }

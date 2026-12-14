@@ -1,5 +1,6 @@
 package com.sallo.hifz.calendar
 
+import com.sallo.hifz.data.isEmptyDay
 import com.sallo.hifz.common.PlanText
 import com.sallo.hifz.data.Item
 import com.sallo.hifz.data.PlanEntity
@@ -46,7 +47,7 @@ data class EventDraft(
 object CalendarEvents {
     private const val DAY_MS = 24L * 60 * 60 * 1000
 
-    /** One event per row; none for a plan without dates. */
+    /** One event per row but the empty days; none for a plan without dates. */
     fun drafts(plan: PlanEntity, rows: List<SessionEntity>, style: CalendarStyle, zone: ZoneId): List<EventDraft> {
         if (plan.scheduleMode == ScheduleMode.ANYTIME.name) return emptyList()
         // The lesson after each row, for the preparation item.
@@ -56,7 +57,8 @@ object CalendarEvents {
             next[i] = upcoming
             if (rows[i].hasLesson) upcoming = rows[i]
         }
-        return rows.mapIndexed { i, row -> draft(plan, row, next[i], style, zone) }
+        // An empty day («يوم فارغ») has nothing to put in the calendar.
+        return rows.indices.filterNot { rows[it].isEmptyDay(plan) }.map { i -> draft(plan, rows[i], next[i], style, zone) }
     }
 
     private class Line(val item: Item, val text: String, val done: Boolean)

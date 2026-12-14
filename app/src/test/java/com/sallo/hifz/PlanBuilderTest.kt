@@ -1,7 +1,6 @@
 package com.sallo.hifz
 
 import com.sallo.hifz.data.Item
-import com.sallo.hifz.data.rescheduleSeparately
 import com.sallo.hifz.data.toEntity
 import com.sallo.hifz.plan.LessonGenerator
 import com.sallo.hifz.plan.TrackSchedule
@@ -289,27 +288,6 @@ class PlanBuilderTest {
         // Sunday and Monday review Al-Ma'arij to An-Nas; on Tuesday Al-Haqqah is memorized, so the next round starts there.
         assertEquals(Quran.surahRange(70).first..Quran.surahRange(114).last, rows[0].major!!.first..rows[1].major!!.last)
         assertEquals(Quran.index(69, 1), rows[2].major!!.first)
-    }
-
-    @Test
-    fun reschedulingWithSeparateDays() {
-        val rows = PlanBuilder.build(ownDays).mapIndexed { i, d -> d.toEntity(1, i) }.toMutableList()
-        rows[0] = rows[0].copy(newDone = true) // Sunday's lesson
-        rows[1] = rows[1].copy(minorDone = true) // Monday's review
-        val r = rescheduleSeparately(ownDays, rows, LocalDate.of(2026, 11, 4))!!
-        // Tuesday's lesson was missed; Tuesday keeps its review without the lesson.
-        assertEquals(1, r.missed)
-        assertEquals(2, r.from)
-        assertEquals(listOf(LocalDate.of(2026, 11, 3)), r.kept.map { it.localDate })
-        assertTrue(!r.kept.single().hasLesson && r.kept.single().has(Item.MINOR))
-        // From today: Wednesday's reviews, then Al-Humazah on Thursday.
-        assertEquals(LocalDate.of(2026, 11, 4), r.added.first().date)
-        val first = r.added.first { it.lesson != null }
-        assertEquals(LocalDate.of(2026, 11, 5), first.date)
-        assertEquals("الهمزة", RangeFormatter.format(first.lesson!!))
-        assertEquals("العصر", RangeFormatter.formatAll(r.added.first().minor))
-        // Nothing missed: nothing to do.
-        assertNull(rescheduleSeparately(ownDays, rows, LocalDate.of(2026, 11, 3)))
     }
 
     @Test

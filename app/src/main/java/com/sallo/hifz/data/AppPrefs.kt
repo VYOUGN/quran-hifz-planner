@@ -41,8 +41,6 @@ data class Prefs(
     val celebrate: Boolean = true,
     /** A light vibration when an item is ticked. */
     val haptics: Boolean = true,
-    /** «إذا تأخرت» for new plans: move missed lessons by themselves. */
-    val autoCatchUp: Boolean = false,
     /** When the last backup was saved (epoch milliseconds), or 0. */
     val lastBackup: Long = 0,
     /** «التصميم»: colors of the whole app and the style of its hero card. */
@@ -99,7 +97,6 @@ class AppPrefs(context: Context) {
             .putString(TEXT_SIZE, next.textSize.name)
             .putBoolean(CELEBRATE, next.celebrate)
             .putBoolean(HAPTICS, next.haptics)
-            .putBoolean(AUTO_CATCH_UP, next.autoCatchUp)
             .putLong(LAST_BACKUP, next.lastBackup)
             .putString(DESIGN, next.design.name)
             .putString(FONT, next.font.name)
@@ -135,7 +132,6 @@ class AppPrefs(context: Context) {
             textSize = TextSize.entries.firstOrNull { it.name == sp.getString(TEXT_SIZE, null) } ?: d.textSize,
             celebrate = sp.getBoolean(CELEBRATE, d.celebrate),
             haptics = sp.getBoolean(HAPTICS, d.haptics),
-            autoCatchUp = sp.getBoolean(AUTO_CATCH_UP, d.autoCatchUp),
             lastBackup = sp.getLong(LAST_BACKUP, d.lastBackup),
             design = AppDesign.entries.firstOrNull { it.name == sp.getString(DESIGN, null) } ?: d.design,
             font = AppFont.entries.firstOrNull { it.name == sp.getString(FONT, null) } ?: d.font,
@@ -166,7 +162,6 @@ class AppPrefs(context: Context) {
         const val TEXT_SIZE = "textSize"
         const val CELEBRATE = "celebrate"
         const val HAPTICS = "haptics"
-        const val AUTO_CATCH_UP = "autoCatchUp"
         const val LAST_BACKUP = "lastBackup"
         const val DESIGN = "design"
         const val FONT = "font"

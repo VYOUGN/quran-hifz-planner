@@ -1,8 +1,6 @@
 package com.sallo.hifz.data
 
 import androidx.room.withTransaction
-import com.sallo.hifz.plan.BehindPolicy
-import com.sallo.hifz.plan.CatchUp
 import com.sallo.hifz.plan.Missed
 import com.sallo.hifz.plan.PlanBuilder
 import com.sallo.hifz.plan.PlanSettings
@@ -76,9 +74,20 @@ class PlanRepository(private val db: AppDatabase, private val onChanged: () -> U
         onChanged()
     }
 
-    suspend fun postpone(plan: PlanEntity, fromIdx: Int, newDate: LocalDate) {
+    /**
+     * «تأجيل»: row [fromIdx] goes to [newDate], and the ones after it follow. The days they leave before
+     * [newDate] stay, empty («يوم فارغ»), when nothing else is left on them; a vacation ([keepDay] false)
+     * takes them instead.
+     */
+    suspend fun postpone(plan: PlanEntity, fromIdx: Int, newDate: LocalDate, keepDay: Boolean = true) {
         val sessions = dao.sessions(plan.id)
         val settings = plan.toSettings()
+        val from = sessions.getOrNull(fromIdx)?.date
+        val left = if (keepDay && settings.hasDates && from != null) {
+            sessions.map { it.date }.filter { it >= from && it < newDate.toEpochDay() }
+        } else {
+            emptyList()
+        }
         if (settings.hasSeparateSchedules) {
             // Each track has its own days: plan everything from this row again, starting on the new date.
             val lessonRow = sessions.drop(fromIdx).firstOrNull { it.hasLesson } ?: return
@@ -87,6 +96,13 @@ class PlanRepository(private val db: AppDatabase, private val onChanged: () -> U
                 newPortion = settings.newPortion.copy(resume = settings.newPortion.resumeAt(lessonRow.lesson)),
             )
             regenerate(plan, continued, PlanTemplate.fromName(plan.template), fromIdx)
+            if (left.isNotEmpty()) {
+                db.withTransaction {
+                    val rows = dao.sessions(plan.id)
+                    saveRows(plan.id, rows, withEmptyDays(plan.id, rows, left))
+                }
+                onChanged()
+            }
             return
         }
         val target = sessions.getOrNull(fromIdx) ?: return
@@ -99,54 +115,16 @@ class PlanRepository(private val db: AppDatabase, private val onChanged: () -> U
             val moved = sessions.map { if (it.id == target.id) it.copy(date = newDate.toEpochDay()) else it }
             withMainDates(plan, moved, main.map { it.localDate }, LocalDate.now())
         }
-        db.withTransaction { saveRows(plan.id, sessions, after) }
+        db.withTransaction { saveRows(plan.id, sessions, withEmptyDays(plan.id, after, left)) }
         onChanged()
     }
 
-    /**
-     * «ترحيل»: puts the plan's missed lessons back by [method]. [start] is where «كمّلها من جديد» starts
-     * (today or the next study day when not given). Returns the rows as they were, for «تراجع», or null
-     * when nothing was missed.
-     */
-    suspend fun catchUp(plan: PlanEntity, method: CatchUp, today: LocalDate, start: LocalDate? = null): List<SessionEntity>? {
-        val settings = plan.toSettings()
-        if (!settings.hasDates) return null
-        val before = dao.sessions(plan.id)
-        val main = before.filter { it.hasMain(plan) }
-        val dates = main.map { it.localDate }
-        val first = Missed.firstMissed(dates, main.map { it.mainDone(plan) }, today) ?: return null
-        when (method) {
-            CatchUp.MARK_DONE -> dao.updateSessions(main.drop(first).takeWhile { it.localDate < today }.map { it.withMainDone(plan) })
-            CatchUp.SHIFT, CatchUp.DAILY -> {
-                val moved = if (method == CatchUp.SHIFT) {
-                    Missed.shift(dates, first, maxOf(start ?: settings.calendar.firstOnOrAfter(today), today), settings.calendar)
-                } else {
-                    Missed.daily(dates, first, today)
-                }
-                if (settings.hasSeparateSchedules) {
-                    // Each track has its own days, so the days from today are planned again around the lessons' new days.
-                    val r = rescheduleSeparately(settings, before, today, moved.drop(first)) ?: return null
-                    db.withTransaction {
-                        dao.deleteSessionsFrom(plan.id, r.from)
-                        dao.insertSessions(
-                            r.kept.mapIndexed { j, row -> row.copy(id = 0, idx = r.from + j) } +
-                                r.added.mapIndexed { j, draft -> draft.toEntity(plan.id, r.from + r.kept.size + j) },
-                        )
-                    }
-                } else {
-                    db.withTransaction { saveRows(plan.id, before, withMainDates(plan, before, moved, today)) }
-                }
-            }
-        }
-        onChanged()
-        return before
-    }
 
     /**
      * «إعادة»: [recited] (the row as the sheet left it) is saved, and its [item] is studied again by
      * [way] ([day]: the day picked). The item itself was recited, so it counts as done, with its grade
-     * and mistakes; a lesson left open would be a missed lesson, and «ترحيل» would move the lessons a
-     * second time. Returns the rows as they were, for «تراجع», or null when [way] does not fit.
+     * and mistakes; a lesson left open would show as missed although it was recited, and would count
+     * against the streak. Returns the rows as they were, for «تراجع», or null when [way] does not fit.
      */
     suspend fun repeat(
         plan: PlanEntity,
@@ -221,7 +199,7 @@ class PlanRepository(private val db: AppDatabase, private val onChanged: () -> U
             val move = Missed.afterVacation(dates, main.map { it.mainDone(updated) }, from, today, settings.calendar, pullBack)
             if (settings.hasSeparateSchedules) {
                 // Each track has its own days: plan everything from that row again, around the vacation.
-                if (move != null) postpone(updated, main[move.first].idx, move.second)
+                if (move != null) postpone(updated, main[move.first].idx, move.second, keepDay = false)
             } else {
                 // A review studied again on a day of its own leaves the vacation even when no lesson moves.
                 val moved = move?.let { (first, start) -> Missed.shift(dates, first, start, settings.calendar) } ?: dates
@@ -239,12 +217,6 @@ class PlanRepository(private val db: AppDatabase, private val onChanged: () -> U
         }
         onChanged()
     }
-
-    /** Plans set to move missed lessons by themselves («رحّل تلقائياً»). Returns how many plans moved. */
-    suspend fun rescheduleAutomatic(today: LocalDate): Int =
-        dao.plans()
-            .filter { it.behind == BehindPolicy.AUTO.name && it.scheduleMode != ScheduleMode.ANYTIME.name }
-            .count { catchUp(it, CatchUp.SHIFT, today) != null }
 
     /** Every plan with its rows, for «حفظ نسخة احتياطية». */
     suspend fun exportPlans(): List<PlanBackup> = dao.plans().map { PlanBackup(it, dao.sessions(it.id)) }

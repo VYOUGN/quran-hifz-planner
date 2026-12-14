@@ -32,17 +32,14 @@ class CalendarStatsTest {
     }
 
     @Test
-    fun missedLessonsMoveForwardWithoutStacking() {
+    fun missedLessonsAreCounted() {
         val dates = sunTueThu.dates(d(11, 1), 6)
         val done = listOf(true, false, false, false, false, false)
         val friday = d(11, 6)
         assertEquals(1, Missed.firstMissed(dates, done, friday))
         assertEquals(2, Missed.count(dates, done, friday))
-        val moved = Missed.reschedule(dates, done, friday, sunTueThu)!!
-        assertEquals(d(11, 1), moved[0])
-        assertEquals(listOf(d(11, 8), d(11, 10), d(11, 12), d(11, 15), d(11, 17)), moved.drop(1))
         assertNull(Missed.firstMissed(dates, done, d(11, 3)))
-        assertNull(Missed.reschedule(dates, List(6) { true }, friday, sunTueThu))
+        assertEquals(0, Missed.count(dates, List(6) { true }, friday))
     }
 
     @Test

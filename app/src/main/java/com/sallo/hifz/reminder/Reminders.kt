@@ -66,8 +66,8 @@ object Notifications {
 
 /**
  * Inexact alarms that re-arm themselves after firing: the daily reminder, a second one later in the
- * day while today's session is still open, one just after midnight that moves the missed lessons
- * of plans set to «رحّلها تلقائياً», and the weekly report.
+ * day while today's session is still open, one just after midnight that shows the new day on the
+ * widgets, and the weekly report.
  */
 object ReminderScheduler {
     private const val REMINDER = 7001
@@ -125,14 +125,13 @@ object ReminderScheduler {
     }
 }
 
-/** Just after midnight: plans set to «رحّلها تلقائياً» move their missed lessons, even with the app closed. */
+/** Just after midnight: the widgets turn to the new day, even with the app closed. */
 class DayStartReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val app = context.hifzApp
         val result = goAsync()
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
-                if (app.repository.rescheduleAutomatic(LocalDate.now()) > 0) app.calendar.syncNow()
                 Widgets.refresh(app)
             } finally {
                 ReminderScheduler.schedule(app)
@@ -149,8 +148,6 @@ class ReminderReceiver : BroadcastReceiver() {
         val result = goAsync()
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
-                // Plans that move missed lessons by themselves do it before being reported as behind.
-                app.repository.rescheduleAutomatic(LocalDate.now())
                 TodayReminder.post(app, followUp)
             } finally {
                 ReminderScheduler.schedule(app)

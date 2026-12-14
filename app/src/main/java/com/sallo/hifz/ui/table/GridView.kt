@@ -73,7 +73,6 @@ fun GridView(
     onToggle: (SessionEntity, Item) -> Unit,
     onOpenRow: (Int) -> Unit,
     onStats: () -> Unit,
-    onReschedule: () -> Unit,
 ) {
     val columns = state.rows.firstOrNull()?.items?.map { it.item }.orEmpty()
     // With two columns or fewer there is room for the check beside the text.
@@ -85,7 +84,6 @@ fun GridView(
     }
     Column(Modifier.fillMaxSize()) {
         state.stats?.let { ProgressStrip(it, LocalHideNumbers.current, onStats) }
-        if (state.missed > 0) MissedStrip(state.missed, onReschedule)
         LazyColumn(state = listState, modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
             stickyHeader { HeaderRow(columns) }
             itemsIndexed(state.rows, key = { _, row -> row.session.id }) { i, row ->
@@ -117,23 +115,6 @@ private fun ProgressStrip(stats: PlanStats, hide: Boolean, onStats: () -> Unit) 
             Text(Plurals.percent(stats.progress), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
         }
         ProgressBar(stats.progress)
-    }
-}
-
-@Composable
-private fun MissedStrip(count: Int, onMove: () -> Unit) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 4.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(MaterialTheme.colorScheme.errorContainer)
-            .padding(start = 12.dp, end = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(Icons.Default.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.onErrorContainer, modifier = Modifier.size(20.dp))
-        Text(Plurals.missed(count), color = MaterialTheme.colorScheme.onErrorContainer, modifier = Modifier.weight(1f).padding(horizontal = 8.dp))
-        TextButton(onClick = onMove) { Text("ترحيل") }
     }
 }
 

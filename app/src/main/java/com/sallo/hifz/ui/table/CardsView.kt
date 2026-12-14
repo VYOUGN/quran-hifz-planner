@@ -91,7 +91,6 @@ fun CardsView(
     onToggle: (SessionEntity, Item) -> Unit,
     onOpenRow: (Int) -> Unit,
     onStats: () -> Unit,
-    onReschedule: () -> Unit,
 ) {
     val rows = state.rows
     // The journey starts at the current week; the weeks before it fold into one line.
@@ -111,7 +110,6 @@ fun CardsView(
     }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 4.dp, bottom = 40.dp)) {
         item(key = "hero") { HeroCard(state, onStats) }
-        if (state.missed > 0) item(key = "missed") { MissedCard(state.missed, onReschedule) }
         state.focus?.let { f ->
             item(key = "focus") { FocusCard(rows[f], onToggle, onOpenRow) }
         }
@@ -120,7 +118,7 @@ fun CardsView(
                 Text("رحلتك", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                 if (!LocalHideNumbers.current) {
                     Text(
-                        "${state.doneRows} من ${rows.size}",
+                        "${state.doneRows} من ${state.sessions}",
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -239,24 +237,6 @@ internal fun ProgressRing(shown: Float, progress: Float, size: Dp, showText: Boo
             }
         }
         if (showText) Text(Plurals.percent(progress), color = design.onHero, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-    }
-}
-
-@Composable
-private fun MissedCard(count: Int, onMove: () -> Unit) {
-    Card(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
-    ) {
-        Row(Modifier.padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Default.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.onErrorContainer)
-            Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
-                Text(Plurals.missed(count), color = MaterialTheme.colorScheme.onErrorContainer, fontWeight = FontWeight.Bold)
-                Text("ولا يهمك، نرحّلها ونكمل", color = MaterialTheme.colorScheme.onErrorContainer, style = MaterialTheme.typography.bodySmall)
-            }
-            TextButton(onClick = onMove) { Text("ترحيل") }
-        }
     }
 }
 
@@ -403,7 +383,7 @@ private fun currentStart(entries: List<TimelineEntry>, focusId: Long?): Int {
 @Composable
 private fun PastLine(past: List<TimelineEntry>, expanded: Boolean, onToggle: () -> Unit) {
     val weeks = past.count { it is WeekEntry }
-    val sessions = past.filterIsInstance<SessionEntry>().map { it.row }
+    val sessions = past.filterIsInstance<SessionEntry>().map { it.row }.filterNot { it.empty }
     val done = sessions.count { it.mainDone }
     val missed = sessions.count { it.missed }
     val turn by animateFloatAsState(if (expanded) 180f else 0f, label = "past")
@@ -520,7 +500,7 @@ private fun WeekHeader(entry: WeekEntry) {
 /** A session: its day on the side ([sameDay]: a second session of the day above, which shows the day), and its items with a check each. */
 @Composable
 private fun SessionRow(row: RowUi, divider: Boolean, sameDay: Boolean, onToggle: (SessionEntity, Item) -> Unit, onOpenRow: (Int) -> Unit) {
-    val today = row.isToday && !row.allDone
+    val today = row.isToday && !row.allDone && !row.empty
     Column(Modifier.fillMaxWidth().background(if (today) LocalDesign.current.accent.copy(alpha = 0.10f) else Color.Transparent)) {
         if (divider) HorizontalDivider(Modifier.padding(horizontal = 14.dp), thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
         Row(
@@ -535,6 +515,14 @@ private fun SessionRow(row: RowUi, divider: Boolean, sameDay: Boolean, onToggle:
             Spacer(Modifier.width(6.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 // Nothing to do («—») is left out; a review still to be written shows as a small «+».
+                if (row.empty) {
+                    Text(
+                        "يوم فارغ",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 16.dp, top = 4.dp, bottom = 4.dp).clickable { onOpenRow(row.index) },
+                    )
+                }
                 row.items.filter { !it.offDay && (!it.empty || it.writable) }.forEach { item ->
                     LineItem(item, onToggle = { onToggle(row.session, item.item) }, onOpen = { onOpenRow(row.index) })
                 }
@@ -574,7 +562,7 @@ private fun DayBlock(row: RowUi, onOpen: () -> Unit) {
             fontWeight = FontWeight.Bold,
             color = when {
                 row.missed -> MaterialTheme.colorScheme.error
-                row.allDone -> muted
+                row.allDone || row.empty -> muted
                 else -> MaterialTheme.colorScheme.onSurface
             },
         )

@@ -12,6 +12,7 @@ import com.sallo.hifz.HifzApp
 import com.sallo.hifz.common.PlanText
 import com.sallo.hifz.data.PlanEntity
 import com.sallo.hifz.data.SessionEntity
+import com.sallo.hifz.data.isEmptyDay
 import com.sallo.hifz.data.mainDone
 import com.sallo.hifz.data.pending
 import com.sallo.hifz.data.toSettings
@@ -32,7 +33,8 @@ object QuickDone {
      */
     fun target(plan: PlanEntity, rows: List<SessionEntity>, today: LocalDate): SessionEntity? =
         if (plan.toSettings().hasDates) {
-            rows.firstOrNull { it.localDate == today && it.pending(plan) } ?: rows.firstOrNull { it.localDate == today }
+            rows.firstOrNull { it.localDate == today && it.pending(plan) }
+                ?: rows.firstOrNull { it.localDate == today && !it.isEmptyDay(plan) }
         } else {
             rows.firstOrNull { !it.mainDone(plan) }
         }

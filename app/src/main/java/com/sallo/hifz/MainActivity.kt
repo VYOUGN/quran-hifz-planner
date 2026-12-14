@@ -61,8 +61,6 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         if (savedInstanceState == null) openRoute.value = intent.route()
         val app = hifzApp
-        // Plans set to «رحّل تلقائياً» move their missed lessons when the app opens.
-        lifecycleScope.launch { app.repository.rescheduleAutomatic(LocalDate.now()) }
         // Catch up on a calendar update the app was closed before finishing.
         app.calendar.requestSync()
         setContent {

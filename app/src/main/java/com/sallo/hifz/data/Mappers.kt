@@ -176,41 +176,13 @@ fun missedCount(plan: PlanEntity, rows: List<SessionEntity>, today: LocalDate): 
     return Missed.count(main.map { it.localDate }, main.map { it.mainDone(plan) }, today)
 }
 
-/** What «ترحيل» would do to a plan, for the choices it offers. */
-class CatchUpOptions(
-    /** The missed rows: the plan's main item not done, after the last one that is, in order. */
-    val missed: List<SessionEntity>,
-    private val dates: List<LocalDate>,
-    private val first: Int,
-    private val calendar: com.sallo.hifz.plan.StudyCalendar,
-    /** Where «كمّلها من جديد» starts unless another day is chosen: today or the next study day. */
-    val shiftStart: LocalDate,
-    /** The last day of «عوّضها بجلسة كل يوم»; null when that would not get the plan back onto its dates. */
-    val dailyUntil: LocalDate?,
-) {
-    /** The plan's last session now. */
-    val end: LocalDate get() = dates.last()
-
-    /** The plan's last session after starting the missed lessons again on [start]. */
-    fun shiftEnd(start: LocalDate): LocalDate = Missed.shift(dates, first, start, calendar).last()
-}
-
-/** The plan's choices for «ترحيل», or null when no lesson was missed. */
-fun catchUpOptions(plan: PlanEntity, rows: List<SessionEntity>, today: LocalDate): CatchUpOptions? {
-    val s = plan.toSettings()
-    if (!s.hasDates) return null
-    val main = rows.filter { it.hasMain(plan) }
-    val dates = main.map { it.localDate }
-    val first = Missed.firstMissed(dates, main.map { it.mainDone(plan) }, today) ?: return null
-    return CatchUpOptions(
-        missed = main.drop(first).takeWhile { it.localDate < today },
-        dates = dates,
-        first = first,
-        calendar = s.calendar,
-        shiftStart = s.calendar.firstOnOrAfter(today),
-        dailyUntil = Missed.dailyUntil(dates, first, today),
-    )
-}
+/**
+ * A day kept with nothing on it to recite («يوم فارغ»): its lesson and reviews were moved on or
+ * deleted. A major review slot not written yet does not count.
+ */
+fun SessionEntity.isEmptyDay(plan: PlanEntity): Boolean =
+    !(plan.includeNew && hasLesson) && Ranges.decode(minorRanges).isEmpty() && minorText.isNullOrBlank() &&
+        majorParts.isEmpty() && majorText.isNullOrBlank()
 
 /** Whether something that falls on the row's day is still to do. */
 fun SessionEntity.pending(plan: PlanEntity): Boolean {
@@ -258,7 +230,9 @@ fun planFacts(plan: PlanEntity, rows: List<SessionEntity>): PlanFacts {
         memorizes = plan.includeNew,
         stats = rows.mapNotNull { r -> r.mainRange(plan)?.let { StatRow(r.localDate, it, r.mainDone(plan)) } },
         days = if (settings.hasDates) {
-            rows.map { DayRow(it.localDate, done = !it.pending(plan), partly = it.newDone || it.minorDone || it.majorDone || it.prepDone) }
+            // An empty day is no session: it shows as a study day missed.
+            rows.filterNot { it.isEmptyDay(plan) }
+                .map { DayRow(it.localDate, done = !it.pending(plan), partly = it.newDone || it.minorDone || it.majorDone || it.prepDone) }
         } else {
             emptyList()
         },

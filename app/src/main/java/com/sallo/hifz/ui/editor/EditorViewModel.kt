@@ -75,12 +75,10 @@ data class PlanPreview(
 /** A preview and the settings it was made from, so the screen can tell when it is out of date. */
 data class PreviewResult(val key: PlanSettings, val preview: PlanPreview?)
 
-/** [autoCatchUp]: new plans move missed lessons by themselves («الترحيل» in the settings). */
 /** [copyFrom]: «نسخ الخطة», a new plan with that plan's settings. */
 class EditorViewModel(
     private val repo: PlanRepository,
     planId: Long?,
-    autoCatchUp: Boolean = false,
     copyFrom: Long? = null,
 ) : ViewModel() {
     private val state = MutableStateFlow(EditorState())
@@ -105,13 +103,13 @@ class EditorViewModel(
 
     init {
         if (planId == null && copyFrom != null) {
-            viewModelScope.launch { copy(copyFrom, autoCatchUp) }
+            viewModelScope.launch { copy(copyFrom) }
         } else if (planId == null) {
             state.value = EditorState(
                 loading = false,
                 template = PlanTemplate.MY_TABLE,
                 settings = PlanTemplate.MY_TABLE.applyTo(
-                    PlanSettings(startDate = LocalDate.now(), behind = if (autoCatchUp) BehindPolicy.AUTO else BehindPolicy.ASK),
+                    PlanSettings(startDate = LocalDate.now()),
                 ),
             )
         } else {
@@ -120,13 +118,13 @@ class EditorViewModel(
     }
 
     /** A new plan with [id]'s settings, from the start of its range and from today. */
-    private suspend fun copy(id: Long, autoCatchUp: Boolean) {
+    private suspend fun copy(id: Long) {
         val p = repo.getPlan(id)
         if (p == null) {
             state.value = EditorState(
                 loading = false,
                 settings = PlanTemplate.MY_TABLE.applyTo(
-                    PlanSettings(startDate = LocalDate.now(), behind = if (autoCatchUp) BehindPolicy.AUTO else BehindPolicy.ASK),
+                    PlanSettings(startDate = LocalDate.now()),
                 ),
             )
             return
@@ -222,7 +220,7 @@ class EditorViewModel(
                         p.copy(
                             name = st.settings.name.trim(),
                             prepEnabled = st.settings.prepEnabled,
-                            behind = st.settings.behind.name,
+                            behind = BehindPolicy.ASK.name,
                             gradeScale = st.settings.gradeScale.name,
                             template = st.template.name,
                         ),
