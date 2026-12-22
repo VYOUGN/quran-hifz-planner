@@ -517,9 +517,10 @@ private fun SessionRow(row: RowUi, divider: Boolean, sameDay: Boolean, onToggle:
                 // Nothing to do («—») is left out; a review still to be written shows as a small «+».
                 if (row.empty) {
                     Text(
-                        "يوم فارغ",
+                        row.emptyText,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (row.isPast || row.isToday) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(start = 16.dp, top = 4.dp, bottom = 4.dp).clickable { onOpenRow(row.index) },
                     )
                 }

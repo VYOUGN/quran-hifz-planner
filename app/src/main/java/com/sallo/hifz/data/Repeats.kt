@@ -299,16 +299,6 @@ fun withMainDates(plan: PlanEntity, rows: List<SessionEntity>, dates: List<Local
     return kept.sortedBy { it.date }.mapIndexed { i, r -> r.copy(idx = base + i) }
 }
 
-/** [rows] with an empty day («يوم فارغ») on each of [dates] that no session is left on, renumbered. */
-internal fun withEmptyDays(planId: Long, rows: List<SessionEntity>, dates: Collection<Long>): List<SessionEntity> {
-    val missing = dates.filter { d -> rows.none { it.date == d } }.distinct()
-    if (missing.isEmpty()) return rows
-    val empty = missing.map { SessionEntity(planId = planId, idx = 0, date = it, lessonStart = -1, lessonEnd = -1, minorRanges = "", tracks = 0) }
-    val base = rows.firstOrNull()?.idx ?: 0
-    // Stable: an empty day goes after the rows of an earlier day and before those of a later one.
-    return (rows + empty).sortedBy { it.date }.mapIndexed { i, r -> r.copy(idx = base + i) }
-}
-
 /** [day], or the first day after it that is not in a vacation. */
 private fun outOfVacation(calendar: StudyCalendar, day: LocalDate): LocalDate {
     var d = day

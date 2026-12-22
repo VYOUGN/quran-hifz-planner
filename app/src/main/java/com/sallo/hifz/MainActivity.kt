@@ -61,6 +61,8 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         if (savedInstanceState == null) openRoute.value = intent.route()
         val app = hifzApp
+        // Days that older versions took out of the tables when their lesson was moved.
+        if (savedInstanceState == null) lifecycleScope.launch { app.repository.restoreVanishedDays(LocalDate.now()) }
         // Catch up on a calendar update the app was closed before finishing.
         app.calendar.requestSync()
         setContent {

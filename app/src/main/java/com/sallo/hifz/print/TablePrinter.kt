@@ -72,6 +72,10 @@ thead { display: table-header-group; }
                 out.append(r.index + 1)
             }
             out.append("</td>")
+            if (r.empty) {
+                out.append("<td colspan=\"${columns.size * 2}\">").append(esc(r.emptyText)).append("</td></tr>")
+                continue
+            }
             for (item in r.items) {
                 out.append("<td>").append(esc(if (item.empty && item.item == Item.MAJOR) "" else item.text))
                 item.sub?.let { out.append("<div class=\"sub\">").append(esc(it)).append("</div>") }

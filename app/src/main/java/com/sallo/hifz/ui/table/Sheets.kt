@@ -176,7 +176,10 @@ fun RowSheet(
                 )
                 if (showHijri && row.hasDate) Hint(Hijri.of(row.date).long)
             }
-            if (row.empty) Hint("يوم فارغ: اللي كان فيه انتقل أو انحذف، واليوم باقي في الجدول.")
+            if (row.empty) {
+                Text(row.emptyText, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.error)
+                Hint("اللي كان فيه انتقل ليوم ثاني أو انحذف. تقدر تكتب السبب في الملاحظة.")
+            }
             row.items.filterNot { it.offDay }.forEach { item ->
                 ItemEditor(
                     item = item.item,
@@ -640,7 +643,7 @@ private fun RemoveDialog(option: RemoveOptions, today: Boolean, onDismiss: () ->
                     },
                 )
                 if (o.sessionGoes) Hint("ما يبقى شي في $session، فتنحذف.")
-                if (o.leavesEmpty) Hint("ما يبقى شي في $session، فيبقى اليوم فاضي في الجدول.")
+                if (o.leavesEmpty) Hint("ما يبقى شي في $session، ويبقى اليوم نفسه في الجدول.")
                 Hint(if (o.feminine) "اللي سجّلته عليها ينحذف معها، وتقدر تتراجع." else "اللي سجّلته عليه ينحذف معه، وتقدر تتراجع.")
             }
         },

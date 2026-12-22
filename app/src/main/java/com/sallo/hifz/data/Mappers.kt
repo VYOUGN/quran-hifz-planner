@@ -176,14 +176,6 @@ fun missedCount(plan: PlanEntity, rows: List<SessionEntity>, today: LocalDate): 
     return Missed.count(main.map { it.localDate }, main.map { it.mainDone(plan) }, today)
 }
 
-/**
- * A day kept with nothing on it to recite («يوم فارغ»): its lesson and reviews were moved on or
- * deleted. A major review slot not written yet does not count.
- */
-fun SessionEntity.isEmptyDay(plan: PlanEntity): Boolean =
-    !(plan.includeNew && hasLesson) && Ranges.decode(minorRanges).isEmpty() && minorText.isNullOrBlank() &&
-        majorParts.isEmpty() && majorText.isNullOrBlank()
-
 /** Whether something that falls on the row's day is still to do. */
 fun SessionEntity.pending(plan: PlanEntity): Boolean {
     if (plan.includeNew && has(Item.NEW) && hasLesson && !newDone) return true

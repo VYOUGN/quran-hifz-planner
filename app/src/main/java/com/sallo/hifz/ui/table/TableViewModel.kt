@@ -16,6 +16,7 @@ import com.sallo.hifz.data.Item
 import com.sallo.hifz.data.PlanEntity
 import com.sallo.hifz.data.SessionEntity
 import com.sallo.hifz.data.hasMain
+import com.sallo.hifz.data.isEmptyDay
 import com.sallo.hifz.data.mainDone
 import com.sallo.hifz.data.mainRange
 import com.sallo.hifz.data.missedCount
@@ -90,9 +91,12 @@ data class RowUi(
     val mainDone: Boolean,
     val allDone: Boolean,
     val doneFraction: Float,
-    /** Nothing on it to recite («يوم فارغ»): what it had was moved on or deleted, and the day stays. */
+    /** Nothing on it to recite: what it had was moved to another day or deleted, and the day stays. */
     val empty: Boolean = false,
 ) {
+    /** What an empty day says: that nothing was recited on it, once it has come. */
+    val emptyText: String get() = if (isPast || isToday) "لم يُسمَّع الدرس في هذا اليوم" else "يوم فارغ"
+
     fun item(i: Item): ItemUi? = items.firstOrNull { it.item == i }
     val missed: Boolean get() = hasDate && isPast && !mainDone && !empty
 }
@@ -227,7 +231,7 @@ class TableViewModel(private val app: HifzApp, planId: Long) : ViewModel() {
             }
             val message = when {
                 option.sessionGoes -> "حذفنا $session"
-                option.leavesEmpty -> "شلنا ${option.noun} من $session، وبقى اليوم فاضي"
+                option.leavesEmpty -> "شلنا ${option.noun} من $session، واليوم باقي في الجدول"
                 else -> "شلنا ${option.noun} من $session"
             }
             _undo.emit(Undoable(message, plan.id, before))
@@ -373,7 +377,7 @@ internal fun buildRows(plan: PlanEntity, sessions: List<SessionEntity>, today: L
             mainDone = if (se.hasMain(plan)) se.mainDone(plan) else allDone,
             allDone = allDone,
             doneFraction = if (active.isEmpty()) 0f else doneCount.toFloat() / active.size,
-            empty = active.isEmpty(),
+            empty = active.isEmpty() && se.isEmptyDay(plan),
         )
     }
 }

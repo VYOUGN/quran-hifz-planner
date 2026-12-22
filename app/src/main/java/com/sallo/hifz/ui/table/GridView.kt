@@ -196,6 +196,22 @@ private fun GridRow(
             .then(if (row.isToday) Modifier.todayBar(accent) else Modifier),
     ) {
         DateCell(row, Modifier.width(DATE_WIDTH).fillMaxHeight(), open)
+        if (row.empty) {
+            // One cell across the tracks: there is nothing to tick.
+            Box(
+                Modifier.weight(1f).fillMaxHeight().gridLines(lineColor()).clickable(onClick = open).padding(horizontal = 8.dp, vertical = 8.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    row.emptyText,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    textAlign = TextAlign.Center,
+                    color = if (row.isPast || row.isToday) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            return@Row
+        }
         row.items.forEach { item ->
             ItemCell(
                 item = item,

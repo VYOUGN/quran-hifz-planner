@@ -44,7 +44,8 @@ class PlanRepository(private val db: AppDatabase, private val onChanged: () -> U
 
     /**
      * Keeps the first [keep] rows as they are and rebuilds the rest from [settings]. A major review
-     * written by hand stays on the same row number.
+     * written by hand stays on the same row number. The days that passed since the last of [keep]
+     * without a recitation stay, empty.
      */
     suspend fun regenerate(plan: PlanEntity, settings: PlanSettings, template: PlanTemplate, keep: Int) {
         db.withTransaction {
@@ -63,8 +64,34 @@ class PlanRepository(private val db: AppDatabase, private val onChanged: () -> U
                 },
             )
             dao.updatePlan(settings.toEntity(plan.id, plan.createdAt, template))
+            if (settings.hasDates && keep > 0) {
+                val passed = old.drop(keep).map { it.localDate }.filter {
+                    it < LocalDate.now() && it < settings.startDate && settings.calendar.vacationOn(it) == null
+                }
+                val rows = dao.sessions(plan.id)
+                saveRows(plan.id, rows, withEmptyDays(plan.id, rows, passed.map { it.toEpochDay() }))
+            }
         }
         onChanged()
+    }
+
+    /**
+     * Puts back, empty, the days that vanished from the plans' tables before [today] when their lesson
+     * was moved or deleted ([withVanishedDays]). Nothing changes once they are back.
+     */
+    suspend fun restoreVanishedDays(today: LocalDate) {
+        var changed = false
+        for (plan in dao.plans()) {
+            db.withTransaction {
+                val rows = dao.sessions(plan.id)
+                val whole = withVanishedDays(plan, rows, today)
+                if (whole.size != rows.size) {
+                    saveRows(plan.id, rows, whole)
+                    changed = true
+                }
+            }
+        }
+        if (changed) onChanged()
     }
 
     suspend fun updateSession(session: SessionEntity) = updateSessions(listOf(session))
@@ -200,6 +227,9 @@ class PlanRepository(private val db: AppDatabase, private val onChanged: () -> U
             if (settings.hasSeparateSchedules) {
                 // Each track has its own days: plan everything from that row again, around the vacation.
                 if (move != null) postpone(updated, main[move.first].idx, move.second, keepDay = false)
+                // A day already empty is the vacation's now.
+                val left = dao.sessions(plan.id)
+                saveRows(plan.id, left, withoutVacationDays(updated, left))
             } else {
                 // A review studied again on a day of its own leaves the vacation even when no lesson moves.
                 val moved = move?.let { (first, start) -> Missed.shift(dates, first, start, settings.calendar) } ?: dates
