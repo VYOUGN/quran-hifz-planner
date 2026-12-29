@@ -52,7 +52,7 @@ class PlanRepository(private val db: AppDatabase, private val onChanged: () -> U
             val old = dao.sessions(plan.id)
             val kept = old.take(keep)
             val drafts = PlanBuilder.extend(
-                keptLessons = kept.mapNotNull { it.lessonOrNull },
+                keptLessons = kept.flatMap { it.lessonParts },
                 lastMajor = kept.lastOrNull { it.majorRange != null }?.majorRange,
                 s = settings,
             )
@@ -76,16 +76,17 @@ class PlanRepository(private val db: AppDatabase, private val onChanged: () -> U
     }
 
     /**
-     * Puts back, empty, the days that vanished from the plans' tables before [today] when their lesson
-     * was moved or deleted ([withVanishedDays]). Nothing changes once they are back.
+     * Puts right the tables older versions left: the days before [today] that vanished when their lesson
+     * was moved come back, empty ([withVanishedDays]), and a day split over several sessions is one
+     * again ([OneDay]). Nothing changes once they are right.
      */
-    suspend fun restoreVanishedDays(today: LocalDate) {
+    suspend fun repairDays(today: LocalDate) {
         var changed = false
         for (plan in dao.plans()) {
             db.withTransaction {
                 val rows = dao.sessions(plan.id)
-                val whole = withVanishedDays(plan, rows, today)
-                if (whole.size != rows.size) {
+                val whole = OneDay(plan).merged(withVanishedDays(plan, rows, today))
+                if (whole != rows) {
                     saveRows(plan.id, rows, whole)
                     changed = true
                 }
@@ -120,7 +121,7 @@ class PlanRepository(private val db: AppDatabase, private val onChanged: () -> U
             val lessonRow = sessions.drop(fromIdx).firstOrNull { it.hasLesson } ?: return
             val continued = settings.copy(
                 startDate = newDate,
-                newPortion = settings.newPortion.copy(resume = settings.newPortion.resumeAt(lessonRow.lesson)),
+                newPortion = settings.newPortion.copy(resume = settings.newPortion.resumeAt(lessonRow.lessonParts.first())),
             )
             regenerate(plan, continued, PlanTemplate.fromName(plan.template), fromIdx)
             if (left.isNotEmpty()) {

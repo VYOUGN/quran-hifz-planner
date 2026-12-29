@@ -15,8 +15,8 @@ android {
         applicationId = "com.sallo.hifz"
         minSdk = 26
         targetSdk = 35
-        versionCode = 24
-        versionName = "3.9"
+        versionCode = 25
+        versionName = "4.0"
     }
 
     buildTypes {

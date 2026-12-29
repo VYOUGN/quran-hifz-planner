@@ -192,7 +192,7 @@ class TableViewModel(private val app: HifzApp, planId: Long) : ViewModel() {
             val message = when {
                 on == null && way == RepeatWay.NEXT_DAY -> "أضفنا جلسة لإعادة ${option.noun}"
                 on == null -> "${option.noun} $again في الجلسة الجاية"
-                target?.merged != null && !way.instead -> "زدناها على المراجعة الصغرى$on"
+                target?.merged != null && !way.instead -> "${option.noun} $again$on، مع ${if (option.feminine) "مراجعة" else "درس"} ذاك اليوم"
                 way.instead && option.item == Item.NEW -> "الدرس $again$on، والدروس بعده تأخّرت جلسة"
                 way.instead -> "${option.noun} $again$on، واللي بعدها تأخّرت جلسة"
                 else -> "${option.noun} $again$on"
@@ -327,9 +327,9 @@ internal fun buildRows(plan: PlanEntity, sessions: List<SessionEntity>, today: L
             if (s.includeNew && !se.has(Item.NEW)) {
                 add(offDay(Item.NEW))
             } else if (s.includeNew) {
-                val gen = se.lessonOrNull?.let { RangeFormatter.format(it) } ?: RangeFormatter.NONE
+                val gen = RangeFormatter.formatAll(se.lessonParts)
                 // Typed by hand: its pages when it reads as a passage.
-                val shown = if (se.newText == null) listOfNotNull(se.lessonOrNull) else RangeParser.parse(se.newText).orEmpty()
+                val shown = if (se.newText == null) se.lessonParts else RangeParser.parse(se.newText).orEmpty()
                 val sub = pages(shown, s.newPortion.unit, s.newPortion.amount)
                 add(ItemUi(Item.NEW, se.newText ?: gen, gen, sub, se.newDone, grade(se, Item.NEW), empty = !se.hasLesson, mistakes = se.newMistakes, alerts = se.newAlerts))
             }

@@ -10,7 +10,7 @@ object Achievements {
     /** Which ayahs are in a done lesson. */
     fun covered(rows: List<StatRow>): BooleanArray {
         val covered = BooleanArray(Quran.AYAH_COUNT)
-        for (r in rows) if (r.done) for (i in r.lesson) if (i in 0 until Quran.AYAH_COUNT) covered[i] = true
+        for (r in rows) if (r.done) for (part in r.parts) for (i in part) if (i in 0 until Quran.AYAH_COUNT) covered[i] = true
         return covered
     }
 
@@ -22,7 +22,7 @@ object Achievements {
         return (1..Quran.JUZ_COUNT).mapNotNull { juz ->
             val range = Quran.juzRange(juz)
             if (!range.all { covered[it] }) return@mapNotNull null
-            val last = done.filter { it.lesson.first <= range.last && it.lesson.last >= range.first }.maxOf { it.date }
+            val last = done.filter { it.touches(range) }.maxOf { it.date }
             JuzDone(juz, last)
         }
     }

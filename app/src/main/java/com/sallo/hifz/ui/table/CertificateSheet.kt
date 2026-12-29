@@ -88,7 +88,7 @@ fun CertificateSheet(app: HifzApp, state: TableState, initial: Achievement?, onD
                     app.prefs.update { it.copy(certificateName = name.trim()) }
                     val rows = when (a) {
                         Achievement.Whole -> stats.filter { it.done }
-                        is Achievement.Juz -> Quran.juzRange(a.done.juz).let { r -> stats.filter { it.done && it.lesson.first <= r.last && it.lesson.last >= r.first } }
+                        is Achievement.Juz -> Quran.juzRange(a.done.juz).let { r -> stats.filter { it.done && it.touches(r) } }
                     }
                     val from = rows.minOfOrNull { it.date } ?: LocalDate.now()
                     val to = rows.maxOfOrNull { it.date } ?: LocalDate.now()

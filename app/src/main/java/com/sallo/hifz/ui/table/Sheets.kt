@@ -131,7 +131,7 @@ fun RowSheet(
             val range = picked[item.item]
             out = when (item.item) {
                 Item.NEW -> if (range != null) {
-                    out.copy(lessonStart = range.first, lessonEnd = range.last, newText = null)
+                    out.copy(lessonStart = range.first, lessonEnd = range.last, lessonLead = "", newText = null)
                 } else {
                     out.copy(newText = override(text, item.generated))
                 }.copy(newDone = done.getValue(Item.NEW), newGrade = grades.getValue(Item.NEW))
@@ -462,7 +462,8 @@ private fun quoted(passages: List<String>): String = passages.joinToString(" و"
 private fun withText(o: RepeatOptions, t: RepeatTarget): String {
     val again = if (o.feminine) "تعيدها" else "تعيده"
     return when {
-        t.merged != null -> "تنضاف للمراجعة الصغرى اللي هناك، فتصير: ${t.merged}."
+        t.merged != null && o.feminine -> "تنجمع مع مراجعة ذاك اليوم، فتصير: «${t.merged}». وباقي جدولك ما يتغيّر."
+        t.merged != null -> "ينجمع مع درس ذاك اليوم، فيصير: «${t.merged}». وباقي جدولك ما يتغيّر."
         t.alongside.isNotEmpty() -> "$again مع ${quoted(t.alongside)}، وجدولك ما يتغيّر."
         t.joins -> "مع اللي عليك ذاك اليوم، وجدولك ما يتغيّر."
         t.day == null -> "بجلسة زيادة بعد هذي، وجدولك ما يتغيّر."
@@ -686,7 +687,9 @@ private fun MoveDialog(option: MoveOptions, onDismiss: () -> Unit, onPick: (Move
                 if (o.dayBlocked == null) {
                     OptionRow(
                         "${if (o.earlier) "لليوم اللي قبله" else "لليوم اللي بعده"}، ${DateText.withWeekday(o.day)}",
-                        "بس ${o.noun} ${if (f) "تنتقل" else "ينتقل"}، وباقي الخطة على حالها.",
+                        o.dayMerged?.let {
+                            "${if (f) "تنجمع مع مراجعة ذاك اليوم، فتصير" else "ينجمع مع درس ذاك اليوم، فيصير"}: «$it». وباقي الخطة على حالها."
+                        } ?: "بس ${o.noun} ${if (f) "تنتقل" else "ينتقل"}، وباقي الخطة على حالها.",
                         way == MoveWay.DAY,
                     ) { way = MoveWay.DAY }
                 } else {

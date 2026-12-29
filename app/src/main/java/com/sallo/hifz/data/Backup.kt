@@ -191,6 +191,7 @@ object Backup {
         .put("date", s.date)
         .put("lessonStart", s.lessonStart)
         .put("lessonEnd", s.lessonEnd)
+        .put("lessonLead", s.lessonLead)
         .put("minorRanges", s.minorRanges)
         .putOrNull("newText", s.newText)
         .putOrNull("minorText", s.minorText)
@@ -222,6 +223,7 @@ object Backup {
         date = o.getLong("date"),
         lessonStart = o.optInt("lessonStart", -1),
         lessonEnd = o.optInt("lessonEnd", -1),
+        lessonLead = o.optString("lessonLead", ""),
         minorRanges = o.optString("minorRanges", ""),
         newText = o.stringOrNull("newText"),
         minorText = o.stringOrNull("minorText"),

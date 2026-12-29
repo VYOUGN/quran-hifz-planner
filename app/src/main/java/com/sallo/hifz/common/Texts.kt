@@ -103,7 +103,7 @@ object Plurals {
 
 object PlanText {
     fun lesson(row: SessionEntity): String =
-        row.newText ?: row.lessonOrNull?.let { RangeFormatter.format(it) } ?: RangeFormatter.NONE
+        row.newText ?: RangeFormatter.formatAll(row.lessonParts)
 
     fun minor(row: SessionEntity): String = row.minorText ?: RangeFormatter.formatAll(Ranges.decode(row.minorRanges))
 

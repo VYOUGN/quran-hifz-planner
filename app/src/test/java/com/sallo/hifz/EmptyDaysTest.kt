@@ -65,7 +65,10 @@ class EmptyDaysTest {
                 for (out in both) {
                     val left = out.single { it.localDate == monday }
                     assertTrue("$lesson $review", left.isEmptyDay(plan))
-                    assertTrue(out.any { it.localDate == d(22) && it.lessonOrNull == rows[at].lesson })
+                    val tuesday = out.single { it.localDate == d(22) }
+                    assertEquals(rows[at].lesson.first, tuesday.lessonParts.first().first)
+                    // By the plan the review goes to the review's own next day, Wednesday.
+                    assertEquals(review == MoveWay.DAY, tuesday.has(Item.MAJOR))
                     assertEquals(out.indices.toList(), out.map { it.idx })
                 }
             }

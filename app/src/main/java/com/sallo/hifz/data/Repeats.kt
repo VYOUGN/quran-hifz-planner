@@ -143,6 +143,8 @@ class MoveOptions(
      * the place of (later: its next session's).
      */
     val planThere: List<String>,
+    /** [MoveWay.DAY]: how the day's own reads with this one in it, or null when the day has none to join. */
+    val dayMerged: String?,
     /** The main item by the plan: the plan's last session now, and after it moves. */
     val finishBefore: LocalDate?,
     val finishAfter: LocalDate?,
@@ -214,8 +216,7 @@ object Repeats {
             if (!target.canWith) return null
             c.withOn(item, target)
         }
-        val base = rows.first().idx
-        return out.mapIndexed { i, r -> r.copy(idx = base + i) }
+        return numbered(plan, rows, out)
     }
 
     /**
@@ -246,8 +247,7 @@ object Repeats {
                 else -> c.delayed(item)
             }
         }
-        val base = rows.first().idx
-        return out.mapIndexed { i, r -> r.copy(idx = base + i) }
+        return numbered(plan, rows, out)
     }
 
     /** «احذف»: the items of row [at] that can be taken out of it, on any day. */
@@ -268,9 +268,14 @@ object Repeats {
         val c = Repeat(plan, rows, at, today)
         val left = c.removed(item)
         val out = rows.toMutableList().apply { if (c.goes(left, rows, at)) removeAt(at) else set(at, left) }
-        val base = rows.first().idx
-        return out.mapIndexed { i, r -> r.copy(idx = base + i) }
+        return numbered(plan, rows, out)
     }
+}
+
+/** [out], the table [rows] became, with one session per day, numbered from the same place. */
+private fun numbered(plan: PlanEntity, rows: List<SessionEntity>, out: List<SessionEntity>): List<SessionEntity> {
+    val base = rows.first().idx
+    return OneDay(plan).merged(out.mapIndexed { i, r -> r.copy(idx = base + i) })
 }
 
 /**
@@ -296,7 +301,8 @@ fun withMainDates(plan: PlanEntity, rows: List<SessionEntity>, dates: List<Local
             (calendar.vacationOn(r.localDate) != null || dated.any { it.date == r.date && !it.isEmptyDay(plan) })
     }
     val base = rows.firstOrNull()?.idx ?: 0
-    return kept.sortedBy { it.date }.mapIndexed { i, r -> r.copy(idx = base + i) }
+    // What lands on a day that has a session goes in with it.
+    return OneDay(plan).merged(kept.sortedBy { it.date }.mapIndexed { i, r -> r.copy(idx = base + i) })
 }
 
 /** [day], or the first day after it that is not in a vacation. */
@@ -317,13 +323,10 @@ private class Repeat(val plan: PlanEntity, val rows: List<SessionEntity>, val at
     /** The item whose sessions set the plan's length. */
     val main = if (plan.includeNew) Item.NEW else Item.MAJOR
 
+    val oneDay = OneDay(plan)
+
     /** Whether [r] has [item] to recite. */
-    fun recites(item: Item, r: SessionEntity): Boolean = when (item) {
-        Item.NEW -> plan.includeNew && r.hasLesson
-        Item.MINOR -> s.hasMinor && r.has(Item.MINOR) && (Ranges.decode(r.minorRanges).isNotEmpty() || !r.minorText.isNullOrBlank())
-        Item.MAJOR -> s.includeMajor && r.has(Item.MAJOR) && (r.majorParts.isNotEmpty() || !r.majorText.isNullOrBlank())
-        Item.PREP -> false
-    }
+    fun recites(item: Item, r: SessionEntity): Boolean = oneDay.recites(item, r)
 
     /** Whether [r] is a session of [item], one it can go to next. A major review written by hand may not be written yet. */
     fun isSession(item: Item, r: SessionEntity): Boolean = when {
@@ -361,7 +364,7 @@ private class Repeat(val plan: PlanEntity, val rows: List<SessionEntity>, val at
         val again = rows.indices.firstOrNull { i ->
             i > at &&
                 (horizon == null || if (s.hasDates) rows[i].localDate <= rows[horizon].localDate else i <= horizon) &&
-                if (item == Item.MINOR) recites(Item.MINOR, rows[i]) && covers(rows[i]) else same(item, rows[i])
+                oneDay.includes(item, rows[i], row)
         }
         return RepeatOptions(
             item = item,
@@ -388,19 +391,19 @@ private class Repeat(val plan: PlanEntity, val rows: List<SessionEntity>, val at
             s.calendar.vacationOn(day) != null -> "ذاك اليوم إجازة"
             else -> null
         }
-        var merged: String? = null
-        var withBlocked: String? = null
-        if (item == Item.MINOR) {
-            val minors = on.filter { recites(Item.MINOR, rows[it]) }
-            if (minors.any { covers(rows[it]) }) {
-                withBlocked = "المراجعة الصغرى هناك تراجع نفس الآيات"
-            } else {
-                minors.firstOrNull { !progress(Item.MINOR, rows[it]) }?.let { merged = PlanText.minor(withMinorOf(rows[it], row)) }
-            }
+        // It goes in with the day's own, unless that has it already.
+        val included = on.any { oneDay.includes(item, rows[it], row) }
+        val mate = on.firstOrNull { recites(item, rows[it]) && oneDay.canJoin(item, rows[it], row, fresh = true) }
+        val merged = if (included) null else mate?.let { passage(item, oneDay.joined(item, rows[it], row, srcFirst = true, fresh = true)) }
+        val withBlocked = when {
+            !included -> null
+            item == Item.NEW -> "الدرس هناك فيه نفس المقطع"
+            item == Item.MINOR -> "المراجعة الصغرى هناك تراجع نفس الآيات"
+            else -> "المراجعة هناك فيها نفس المقطع"
         }
         val insteadBlocked = when {
             there == null -> "ما فيه ${indefinite(item)} ذاك اليوم"
-            rows.indices.any { it >= there && isSession(item, rows[it]) && progress(item, rows[it], carriesMinor(item)) } ->
+            rows.indices.any { it >= there && isSession(item, rows[it]) && progressOn(item, rows[it], carriesMinor(item)) } ->
                 if (item == Item.NEW) "سجّلت تقدّم في دروس بعده، فما أقدر أأخّرها" else "سجّلت تقدّم في مراجعات بعدها، فما أقدر أأخّرها"
             else -> null
         }
@@ -425,19 +428,18 @@ private class Repeat(val plan: PlanEntity, val rows: List<SessionEntity>, val at
         if (day != null) rows.indices.filter { it != at && rows[it].localDate == day } else listOfNotNull(slot)
 
     /**
-     * «مع»: a fresh copy of this row's [item] on [target]'s day. A minor review joins the one there; a
-     * session there without [item] takes it; otherwise it has a session of its own there (without dates,
-     * right after the target's session, or after this row). Nothing else moves.
+     * «مع»: a fresh copy of this row's [item] on [target]'s day: read with the day's own, or in the day's
+     * session when it has none. It has a session of its own on a day without any, or when the day's
+     * was recited already (without dates: right after the target's session, or after this row).
+     * Nothing else moves.
      */
     fun withOn(item: Item, target: RepeatTarget): List<SessionEntity> {
         val out = rows.toMutableList()
         val day = target.day
         val on = sessionsOn(day, target.slot)
-        if (item == Item.MINOR) {
-            on.firstOrNull { recites(Item.MINOR, out[it]) && !progress(Item.MINOR, out[it]) }?.let { j ->
-                out[j] = withMinorOf(out[j], row)
-                return out
-            }
+        on.firstOrNull { recites(item, out[it]) && oneDay.canJoin(item, out[it], row, fresh = true) }?.let { j ->
+            out[j] = oneDay.joined(item, out[j], row, srcFirst = true, fresh = true)
+            return out
         }
         // The day's minor review already goes over the lessons before it.
         val withMinor = carriesMinor(item) && on.none { out[it].has(Item.MINOR) }
@@ -470,33 +472,6 @@ private class Repeat(val plan: PlanEntity, val rows: List<SessionEntity>, val at
         return out
     }
 
-    /** Whether [r] has this row's [item] again: it was studied again there. */
-    private fun same(item: Item, r: SessionEntity): Boolean = when (item) {
-        Item.NEW -> r.hasLesson && r.lessonStart == row.lessonStart && r.lessonEnd == row.lessonEnd && r.newText == row.newText
-        Item.MAJOR -> recites(Item.MAJOR, r) && r.majorStart == row.majorStart && r.majorEnd == row.majorEnd &&
-            r.majorLead == row.majorLead && r.majorText == row.majorText
-        else -> false
-    }
-
-    /** Whether [other]'s minor review already goes over this row's. */
-    private fun covers(other: SessionEntity): Boolean =
-        if (row.minorText != null || other.minorText != null) {
-            row.minorText == other.minorText
-        } else {
-            Ranges.subtract(Ranges.decode(row.minorRanges), Ranges.decode(other.minorRanges)).isEmpty()
-        }
-
-    /** [target] with [src]'s minor review added to its own. */
-    private fun withMinorOf(target: SessionEntity, src: SessionEntity): SessionEntity {
-        val ranges = Ranges.merge(Ranges.decode(src.minorRanges) + Ranges.decode(target.minorRanges))
-        val text = if (src.minorText == null && target.minorText == null) {
-            null
-        } else {
-            listOf(PlanText.minor(src), PlanText.minor(target)).filter { it.isNotBlank() && it != RangeFormatter.NONE }.distinct().joinToString("، ")
-        }
-        return target.copy(minorRanges = Ranges.encode(ranges), minorText = text)
-    }
-
     /** The passage of [item] on [r], or null when it has none written. */
     private fun passage(item: Item, r: SessionEntity): String? = when (item) {
         Item.NEW -> PlanText.lesson(r)
@@ -521,7 +496,7 @@ private class Repeat(val plan: PlanEntity, val rows: List<SessionEntity>, val at
         !keeps(r) && (!s.hasDates || list.indices.any { it != i && list[it].date == r.date })
 
     /** Another session has this row's [item] too (a lesson studied again). */
-    fun elsewhere(item: Item): Boolean = rows.indices.any { it != at && same(item, rows[it]) }
+    fun elsewhere(item: Item): Boolean = rows.indices.any { it != at && oneDay.includes(item, rows[it], row) }
 
     // ---------- «قدّم» و«أخّر» ----------
 
@@ -577,7 +552,7 @@ private class Repeat(val plan: PlanEntity, val rows: List<SessionEntity>, val at
         val planDay = if (earlier) before?.let { rows[it].localDate } else later.firstOrNull()?.let { rows[it].localDate } ?: tailDay(item, last)
         val male = item == Item.NEW
         val planBlocked = when {
-            later.any { progress(item, rows[it], carriesMinor(item)) } ->
+            later.any { progressOn(item, rows[it], carriesMinor(item)) } ->
                 if (male) "سجّلت تقدّم في دروس بعده، فما أقدر أحرّك الخطة" else "سجّلت تقدّم في مراجعات بعدها، فما أقدر أحرّك الخطة"
             earlier && planDay == null -> "ما ${if (male) "قبله" else "قبلها"} ${indefinite(item)} في الخطة"
             earlier && planDay != null && planDay < today ->
@@ -604,6 +579,8 @@ private class Repeat(val plan: PlanEntity, val rows: List<SessionEntity>, val at
             planDay = planDay,
             planBlocked = planBlocked,
             planThere = planThere,
+            dayMerged = rows.firstOrNull { it.localDate == day && recites(item, it) && oneDay.canJoin(item, it, row, fresh = false) }
+                ?.let { passage(item, oneDay.joined(item, it, row, srcFirst = !earlier, fresh = false)) },
             finishBefore = if (isMain) last.localDate else null,
             finishAfter = finishAfter,
         )
@@ -614,7 +591,7 @@ private class Repeat(val plan: PlanEntity, val rows: List<SessionEntity>, val at
         val out = rows.toMutableList()
         val left = row.without(item, withMinor = false)
         if (goes(left, out, at)) out.removeAt(at) else out[at] = left
-        place(out, item, row, day, withMinor = false)
+        place(out, item, row, day, withMinor = false, first = day > row.localDate)
         return out
     }
 
@@ -649,22 +626,21 @@ private class Repeat(val plan: PlanEntity, val rows: List<SessionEntity>, val at
         val last = slots.last()
         val emptied = rows[last].withoutPart(item, withMinor)
         if (item == main && !emptied.hasProgress() && emptied.majorText.isNullOrBlank()) out.removeAt(last) else out[last] = emptied
-        place(out, item, row, day, withMinor)
+        place(out, item, row, day, withMinor, first = false)
         return out
     }
 
     /**
-     * [src]'s [item] onto [day], with what was recorded on it: a minor review joins the one there, a
-     * session there without [item] takes it, or it gets a session of its own. A lesson brings its minor
-     * review ([withMinor]) only to a day without one.
+     * [src]'s [item] onto [day], with what was recorded on it: read with the day's own, before it
+     * ([first]) or after it, or in the day's session when it has none. It has a session of its own on a
+     * day without any, or when one of the two was recited already. A lesson brings its minor review
+     * ([withMinor]) only to a day without one.
      */
-    private fun place(out: MutableList<SessionEntity>, item: Item, src: SessionEntity, day: LocalDate, withMinor: Boolean) {
-        if (item == Item.MINOR) {
-            val m = out.indexOfFirst { it.localDate == day && recites(Item.MINOR, it) && !progress(Item.MINOR, it) }
-            if (m >= 0) {
-                out[m] = withMinorOf(out[m], src)
-                return
-            }
+    private fun place(out: MutableList<SessionEntity>, item: Item, src: SessionEntity, day: LocalDate, withMinor: Boolean, first: Boolean) {
+        val m = out.indexOfFirst { it.localDate == day && recites(item, it) && oneDay.canJoin(item, it, src, fresh = false) }
+        if (m >= 0) {
+            out[m] = oneDay.joined(item, out[m], src, srcFirst = first, fresh = false)
+            return
         }
         val minor = withMinor && out.none { it.localDate == day && it.has(Item.MINOR) }
         val j = out.indexOfFirst { it.localDate == day && !recites(item, it) }
@@ -678,15 +654,6 @@ private class Repeat(val plan: PlanEntity, val rows: List<SessionEntity>, val at
     }
 
     // ---------- shared ----------
-
-    /** Ticks, grades or counts on [item] of [r]: a row that has them stays where it is. */
-    private fun progress(item: Item, r: SessionEntity, withMinor: Boolean = false): Boolean = when (item) {
-        Item.NEW -> r.newDone || r.newGrade != 0 || r.newMistakes != null || r.newAlerts != null ||
-            r.prepDone || r.prepGrade != 0 || (withMinor && progress(Item.MINOR, r))
-        Item.MINOR -> r.minorDone || r.minorGrade != 0 || r.minorMistakes != null || r.minorAlerts != null
-        Item.MAJOR -> r.majorDone || r.majorGrade != 0 || r.majorMistakes != null || r.majorAlerts != null
-        Item.PREP -> r.prepDone || r.prepGrade != 0
-    }
 
     /** The tracks of a session that only has [item]. */
     private fun bits(item: Item, withMinor: Boolean): Int = when (item) {
@@ -708,79 +675,4 @@ private class Repeat(val plan: PlanEntity, val rows: List<SessionEntity>, val at
     /** Where a row dated [date] goes among [list]: after the rows on or before its day. */
     private fun positionFor(list: List<SessionEntity>, date: Long): Int =
         list.indexOfFirst { it.date > date }.let { if (it < 0) list.size else it }
-
-    /** This row without [item] (and what moves with it); a lesson's tracks go with it, a major review's day stays. */
-    private fun SessionEntity.withoutPart(item: Item, withMinor: Boolean): SessionEntity = when (item) {
-        Item.NEW -> copy(
-            lessonStart = -1,
-            lessonEnd = -1,
-            newText = null,
-            newDone = false,
-            newGrade = 0,
-            newMistakes = null,
-            newAlerts = null,
-            prepText = null,
-            prepDone = false,
-            prepGrade = 0,
-            tracks = tracks and (Tracks.NEW or Tracks.PREP).inv(),
-        ).let { if (withMinor) it.withoutPart(Item.MINOR, false) else it }
-        Item.MINOR -> copy(
-            minorRanges = "",
-            minorText = null,
-            minorDone = false,
-            minorGrade = 0,
-            minorMistakes = null,
-            minorAlerts = null,
-            tracks = tracks and Tracks.MINOR.inv(),
-        )
-        Item.MAJOR -> copy(
-            majorStart = null,
-            majorEnd = null,
-            majorLead = "",
-            majorText = null,
-            majorDone = false,
-            majorGrade = 0,
-            majorMistakes = null,
-            majorAlerts = null,
-        )
-        Item.PREP -> this
-    }
-
-    /** This row with [src]'s [item] (and what moves with it); [fresh] leaves its ticks, grades and counts behind. */
-    private fun SessionEntity.withPart(item: Item, src: SessionEntity, fresh: Boolean, withMinor: Boolean = false): SessionEntity {
-        fun <T> keep(value: T, empty: T) = if (fresh) empty else value
-        return when (item) {
-            Item.NEW -> copy(
-                lessonStart = src.lessonStart,
-                lessonEnd = src.lessonEnd,
-                newText = src.newText,
-                newDone = keep(src.newDone, false),
-                newGrade = keep(src.newGrade, 0),
-                newMistakes = keep(src.newMistakes, null),
-                newAlerts = keep(src.newAlerts, null),
-                prepText = src.prepText,
-                prepDone = keep(src.prepDone, false),
-                prepGrade = keep(src.prepGrade, 0),
-            ).let { if (withMinor) it.withPart(Item.MINOR, src, fresh) else it }
-            Item.MINOR -> copy(
-                minorRanges = src.minorRanges,
-                minorText = src.minorText,
-                minorDone = keep(src.minorDone, false),
-                minorGrade = keep(src.minorGrade, 0),
-                minorMistakes = keep(src.minorMistakes, null),
-                minorAlerts = keep(src.minorAlerts, null),
-            )
-            Item.MAJOR -> copy(
-                majorStart = src.majorStart,
-                majorEnd = src.majorEnd,
-                majorLead = src.majorLead,
-                majorText = src.majorText,
-                majorDone = keep(src.majorDone, false),
-                majorGrade = keep(src.majorGrade, 0),
-                majorMistakes = keep(src.majorMistakes, null),
-                majorAlerts = keep(src.majorAlerts, null),
-            )
-            Item.PREP -> this
-        }
-    }
 }

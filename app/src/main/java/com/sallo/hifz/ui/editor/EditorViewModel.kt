@@ -159,7 +159,7 @@ class EditorViewModel(
             val s = when {
                 first == null -> stored
                 stored.includeNew && first.hasLesson ->
-                    stored.copy(newPortion = stored.newPortion.copy(resume = stored.newPortion.resumeAt(first.lesson)))
+                    stored.copy(newPortion = stored.newPortion.copy(resume = stored.newPortion.resumeAt(first.lessonParts.first())))
                 !stored.includeNew && first.majorRange != null ->
                     stored.copy(majorPortion = stored.majorPortion.copy(resume = stored.majorPortion.resumeAt(first.majorRange!!)))
                 else -> stored

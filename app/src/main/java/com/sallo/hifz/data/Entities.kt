@@ -146,6 +146,11 @@ data class SessionEntity(
     val minorAlerts: Int? = null,
     val majorMistakes: Int? = null,
     val majorAlerts: Int? = null,
+    /**
+     * v8: the passages studied with [lesson], before it ("a-b;c-d"), when lessons of other days were moved
+     * to this one. [lesson] stays where the memorization now stands.
+     */
+    val lessonLead: String = "",
 ) {
     /** The generated major review in reading order. */
     val majorParts: List<IntRange> get() = Ranges.decode(majorLead) + listOfNotNull(majorRange)
@@ -156,6 +161,9 @@ data class SessionEntity(
     val hasLesson: Boolean get() = lessonStart >= 0
     val lesson: IntRange get() = lessonStart..lessonEnd
     val lessonOrNull: IntRange? get() = if (hasLesson) lesson else null
+
+    /** Every passage of the lesson, in the order they are studied; empty without a lesson. */
+    val lessonParts: List<IntRange> get() = if (hasLesson) Ranges.decode(lessonLead) + listOf(lesson) else emptyList()
     val majorRange: IntRange? get() = if (majorStart != null && majorEnd != null) majorStart..majorEnd else null
     val localDate: LocalDate get() = LocalDate.ofEpochDay(date)
 

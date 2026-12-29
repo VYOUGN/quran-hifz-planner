@@ -87,7 +87,7 @@ fun GridView(
         LazyColumn(state = listState, modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
             stickyHeader { HeaderRow(columns) }
             itemsIndexed(state.rows, key = { _, row -> row.session.id }) { i, row ->
-                GridRow(row, odd = i % 2 == 1, last = i == state.rows.lastIndex, roomy = roomy, onToggle = onToggle, onOpenRow = onOpenRow)
+                GridRow(row, sameDay = row.hasDate && state.rows.getOrNull(i - 1)?.date == row.date, odd = i % 2 == 1, last = i == state.rows.lastIndex, roomy = roomy, onToggle = onToggle, onOpenRow = onOpenRow)
             }
             item { Spacer(Modifier.height(32.dp)) }
         }
@@ -174,6 +174,8 @@ private fun HeaderCell(text: String, dot: Color?, modifier: Modifier, start: Boo
 @Composable
 private fun GridRow(
     row: RowUi,
+    /** A second session of the day above, which shows the day: something recited apart from the day's own. */
+    sameDay: Boolean,
     odd: Boolean,
     last: Boolean,
     roomy: Boolean,
@@ -195,7 +197,11 @@ private fun GridRow(
             .background(background)
             .then(if (row.isToday) Modifier.todayBar(accent) else Modifier),
     ) {
-        DateCell(row, Modifier.width(DATE_WIDTH).fillMaxHeight(), open)
+        if (sameDay) {
+            Box(Modifier.width(DATE_WIDTH).fillMaxHeight().gridLines(lineColor(), start = true).clickable(onClick = open))
+        } else {
+            DateCell(row, Modifier.width(DATE_WIDTH).fillMaxHeight(), open)
+        }
         if (row.empty) {
             // One cell across the tracks: there is nothing to tick.
             Box(

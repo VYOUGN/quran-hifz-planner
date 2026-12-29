@@ -200,6 +200,10 @@ fun SessionEntity.withAllDone(plan: PlanEntity): SessionEntity {
 /** The row's main range, for progress and statistics. */
 fun SessionEntity.mainRange(plan: PlanEntity): IntRange? = if (plan.includeNew) lessonOrNull else majorRange
 
+private fun SessionEntity.statRow(plan: PlanEntity): StatRow? = mainRange(plan)?.let {
+    StatRow(localDate, it, mainDone(plan), lead = if (plan.includeNew) lessonParts.dropLast(1) else emptyList())
+}
+
 /**
  * A plan's statistics from its main track. With dates, a study day that passed with no session
  * breaks the streak.
@@ -207,7 +211,7 @@ fun SessionEntity.mainRange(plan: PlanEntity): IntRange? = if (plan.includeNew) 
 fun planStats(plan: PlanEntity, rows: List<SessionEntity>, today: LocalDate): PlanStats {
     val settings = plan.toSettings()
     return Stats.compute(
-        rows.mapNotNull { r -> r.mainRange(plan)?.let { StatRow(r.localDate, it, r.mainDone(plan)) } },
+        rows.mapNotNull { r -> r.statRow(plan) },
         today,
         settings.calendar.takeIf { settings.hasDates },
     )
@@ -220,7 +224,7 @@ fun planFacts(plan: PlanEntity, rows: List<SessionEntity>): PlanFacts {
         planId = plan.id,
         name = plan.name,
         memorizes = plan.includeNew,
-        stats = rows.mapNotNull { r -> r.mainRange(plan)?.let { StatRow(r.localDate, it, r.mainDone(plan)) } },
+        stats = rows.mapNotNull { r -> r.statRow(plan) },
         days = if (settings.hasDates) {
             // An empty day is no session: it shows as a study day missed.
             rows.filterNot { it.isEmptyDay(plan) }

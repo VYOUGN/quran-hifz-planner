@@ -5,7 +5,18 @@ import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 import kotlin.math.ceil
 
-data class StatRow(val date: LocalDate, val lesson: IntRange, val done: Boolean)
+data class StatRow(
+    val date: LocalDate,
+    val lesson: IntRange,
+    val done: Boolean,
+    /** Passages studied with [lesson] on the same day, before it. */
+    val lead: List<IntRange> = emptyList(),
+) {
+    val parts: List<IntRange> get() = lead + listOf(lesson)
+
+    /** Whether any of it is in [range]. */
+    fun touches(range: IntRange): Boolean = parts.any { it.first <= range.last && it.last >= range.first }
+}
 
 data class PlanStats(
     val total: Int,
@@ -71,9 +82,9 @@ object Stats {
         return PlanStats(
             total = rows.size,
             done = doneRows.size,
-            ayahs = doneRows.sumOf { it.lesson.last - it.lesson.first + 1 },
-            pages = doneRows.sumOf { Quran.pages(it.lesson) },
-            letters = doneRows.sumOf { Quran.letters(it.lesson) },
+            ayahs = doneRows.sumOf { r -> r.parts.sumOf { it.last - it.first + 1 } },
+            pages = doneRows.sumOf { r -> r.parts.sumOf { Quran.pages(it) } },
+            letters = doneRows.sumOf { r -> r.parts.sumOf { Quran.letters(it) } },
             currentStreak = current,
             bestStreak = best,
             scheduledFinish = if (remaining == 0) null else rows.lastOrNull()?.date,
